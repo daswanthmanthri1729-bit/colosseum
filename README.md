@@ -54,7 +54,12 @@ For each approval you can choose **Yes**, **Yes for the rest of this session** (
 
 ## Android app
 
-Every push that touches the app runs the **Android APK** workflow; download `colosseum-debug-apk` from the run's artifacts and install it. See `apps/mobile` for details. It can read and edit files in its own workspace but cannot run commands, because Android does not give apps those tools.
+Every push that touches the app runs the **Android APK** workflow; download `colosseum-debug-apk` from the run's artifacts and install it. It can read and edit files in its own workspace but cannot run commands, because Android does not give apps those tools.
+
+First launch: a splash screen with the COLOSSEUM logo, then **Log in** or **Sign up**, then **Connect OpenRouter**. The key you paste is checked with OpenRouter before it is saved, and the app then picks the free model with tool support and the largest context (change it in Settings).
+
+- Accounts are stored **on the phone only**: there is no COLOSSEUM server, so an account does not carry over to another device. Passwords are hashed (PBKDF2-SHA256, 600,000 rounds, random salt) and never stored.
+- Each account has its own OpenRouter key, kept in Android Keystore-backed storage. Settings shows the account, lets you change the key, and has **Log out**.
 
 ## Develop
 

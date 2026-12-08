@@ -77,3 +77,10 @@ body {
     transition: none !important;
   }
 }
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}

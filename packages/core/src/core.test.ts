@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyEdit } from './agent';
 import { diffLines } from './diff';
-import { assertFree, isFree, readStream, type Model } from './openrouter';
+import { assertFree, checkKey, isFree, readStream, type Model } from './openrouter';
 
 describe('free-model checks', () => {
   const m = (pricing?: Record<string, string>): Model => ({ id: 'x', name: 'x', pricing });
@@ -72,5 +72,18 @@ describe('dropUnansweredToolCalls', () => {
     expect(dropUnansweredToolCalls(asked)).toEqual(base);
     const answered = [...asked, { role: 'tool' as const, tool_call_id: 'a', content: 'ok' }];
     expect(dropUnansweredToolCalls(answered)).toEqual(answered);
+  });
+});
+
+describe('checkKey', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('accepts a valid key and explains a rejected one', async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) =>
+      new Response('{}', { status: (init.headers as Record<string, string>).Authorization === 'Bearer good' ? 200 : 401 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(checkKey('good', 'http://x')).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://x/key');
+    await expect(checkKey('bad', 'http://x')).rejects.toThrow('OpenRouter rejected this key');
   });
 });

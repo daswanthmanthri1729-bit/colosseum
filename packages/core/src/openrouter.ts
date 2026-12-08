@@ -47,6 +47,13 @@ export async function freeToolModels(base = OPENROUTER_URL): Promise<Model[]> {
   return (await fetchModels(base)).filter((m) => isFree(m) && canUseTools(m));
 }
 
+/** Asks OpenRouter whether the key is valid. Throws a readable error when it is not. */
+export async function checkKey(apiKey: string, base = OPENROUTER_URL): Promise<void> {
+  const res = await fetch(`${base}/key`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (res.status === 401 || res.status === 403) throw new Error('OpenRouter rejected this key. Check it at openrouter.ai/keys.');
+  if (!res.ok) throw new Error(`OpenRouter could not check the key (HTTP ${res.status}). Try again.`);
+}
+
 /** Throws unless the model is free right now. Called before every request; never falls back to another model. */
 export async function assertFree(modelId: string, base = OPENROUTER_URL): Promise<void> {
   const m = (await fetchModels(base)).find((x) => x.id === modelId);

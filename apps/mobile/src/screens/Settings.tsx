@@ -1,11 +1,14 @@
 import { Capacitor } from '@capacitor/core';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fetchModels, freeToolModels, type Model } from '@colosseum/core';
+import { checkKey, fetchModels, freeToolModels, type Model } from '@colosseum/core';
+import type { User } from '../lib/auth';
 import type { Theme } from '../lib/settings';
 import { Button } from '../ui';
 
 interface Props {
+  user: User;
+  onLogOut: () => void;
   apiKey: string | null;
   onApiKey: (k: string) => Promise<void>;
   model: string;
@@ -14,7 +17,7 @@ interface Props {
   onTheme: (t: Theme) => void;
 }
 
-export default function Settings({ apiKey, onApiKey, model, onModel, theme, onTheme }: Props) {
+export default function Settings({ user, onLogOut, apiKey, onApiKey, model, onModel, theme, onTheme }: Props) {
   const [keyInput, setKeyInput] = useState('');
   const [keyStatus, setKeyStatus] = useState('');
   const [models, setModels] = useState<Model[] | null>(null);
@@ -42,11 +45,15 @@ export default function Settings({ apiKey, onApiKey, model, onModel, theme, onTh
 
   async function saveKey(value: string) {
     try {
+      if (value.trim()) {
+        setKeyStatus('Checking key…');
+        await checkKey(value.trim());
+      }
       await onApiKey(value.trim());
       setKeyInput('');
       setKeyStatus(value.trim() ? 'Key saved.' : 'Key removed.');
     } catch (e) {
-      setKeyStatus(`Could not save the key: ${(e as Error).message}`);
+      setKeyStatus(`Key not saved: ${(e as Error).message}`);
     }
   }
 
@@ -55,10 +62,26 @@ export default function Settings({ apiKey, onApiKey, model, onModel, theme, onTh
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-2xl flex-col gap-8 p-4">
+        <section aria-labelledby="account-h">
+          <h2 id="account-h" className="text-sm font-semibold">Account</h2>
+          <div className="mt-3 flex items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-2 font-semibold text-accent" aria-hidden>
+              {user.name.charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm">{user.name}</p>
+              <p className="truncate text-xs text-muted">{user.email}</p>
+            </div>
+            <Button variant="secondary" className="ml-auto" onClick={onLogOut}>
+              Log out
+            </Button>
+          </div>
+        </section>
+
         <section aria-labelledby="key-h">
           <h2 id="key-h" className="text-sm font-semibold">OpenRouter API key</h2>
           <p className="mt-1 text-xs text-muted">
-            {apiKey === null ? 'Loading…' : apiKey ? `A key ending in …${apiKey.slice(-4)} is saved.` : 'No key saved. Create one at openrouter.ai/keys.'}{' '}
+            {apiKey === null ? 'Loading…' : apiKey ? `A key ending in …${apiKey.slice(-4)} is saved.` : 'No key saved.'}{' '}
             {Capacitor.isNativePlatform() ? 'Stored with Android Keystore encryption.' : 'Browser preview: stored in local storage.'}
           </p>
           <form className="mt-3 flex gap-2" onSubmit={(e) => (e.preventDefault(), saveKey(keyInput))}>
