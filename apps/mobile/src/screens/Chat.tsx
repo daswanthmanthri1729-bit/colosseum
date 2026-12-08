@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { chatStore, newChatId, titleFor, type ChatSummary } from '../lib/chats';
 import { runAgent, SYSTEM_PROMPT, type Change } from '../lib/agent';
 import { chat, diffLines, dropUnansweredToolCalls, type Message, type ToolCall } from '@colosseum/core';
-import { deviceWorkspace } from '../lib/workspace';
+import { workspaceFor } from '../lib/workspace';
 import { Button } from '../ui';
 
 interface Props {
@@ -21,6 +21,7 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
   const [pending, setPending] = useState<{ change: Change; resolve: (ok: boolean) => void }>();
   const stopped = useRef(false);
   const store = useMemo(() => chatStore(account), [account]);
+  const ws = useMemo(() => workspaceFor(account), [account]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [history, setHistory] = useState<ChatSummary[] | null>(null);
   const changed = useRef(false); // true when messages changed by this session, not by opening a saved chat
@@ -87,7 +88,7 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
     stopped.current = false;
     try {
       await runAgent(history, {
-        ws: deviceWorkspace,
+        ws,
         chat: (msgs, tools) => {
           if (stopped.current) throw new Error('Stopped.');
           return chat({ apiKey, model, messages: msgs, tools });

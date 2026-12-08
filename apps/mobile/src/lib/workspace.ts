@@ -17,8 +17,8 @@ export function safePath(input: string): string {
   return p;
 }
 
-const ROOT = 'workspace';
-const at = (p: string) => ({ path: `${ROOT}/${safePath(p)}`, directory: Directory.Data });
+/** A folder name for an account: hex keeps any email address safe in a path. */
+export const accountDir = (account: string) => Array.from(new TextEncoder().encode(account), (b) => b.toString(16).padStart(2, '0')).join('');
 
 async function walk(dir: string, prefix: string, out: string[]) {
   const { files } = await Filesystem.readdir({ path: dir, directory: Directory.Data });
@@ -29,30 +29,35 @@ async function walk(dir: string, prefix: string, out: string[]) {
   }
 }
 
-export const deviceWorkspace: Workspace = {
-  async list() {
-    const out: string[] = [];
-    try {
-      await walk(ROOT, '', out);
-    } catch {
-      return []; // the workspace folder does not exist until the first write
-    }
-    return out.sort();
-  },
-  async read(p) {
-    const { data } = await Filesystem.readFile({ ...at(p), encoding: Encoding.UTF8 });
-    return typeof data === 'string' ? data : await data.text();
-  },
-  async write(p, content) {
-    await Filesystem.writeFile({ ...at(p), data: content, encoding: Encoding.UTF8, recursive: true });
-  },
-  remove: (p) => Filesystem.deleteFile(at(p)),
-  async exists(p) {
-    try {
-      await Filesystem.stat(at(p));
-      return true;
-    } catch {
-      return false;
-    }
-  },
-};
+/** Each account has its own workspace folder in app-private storage, so accounts on one phone do not see each other's files. */
+export function workspaceFor(account: string): Workspace {
+  const root = `workspace/${accountDir(account)}`;
+  const at = (p: string) => ({ path: `${root}/${safePath(p)}`, directory: Directory.Data });
+  return {
+    async list() {
+      const out: string[] = [];
+      try {
+        await walk(root, '', out);
+      } catch {
+        return []; // the folder does not exist until the first write
+      }
+      return out.sort();
+    },
+    async read(p) {
+      const { data } = await Filesystem.readFile({ ...at(p), encoding: Encoding.UTF8 });
+      return typeof data === 'string' ? data : await data.text();
+    },
+    async write(p, content) {
+      await Filesystem.writeFile({ ...at(p), data: content, encoding: Encoding.UTF8, recursive: true });
+    },
+    remove: (p) => Filesystem.deleteFile(at(p)),
+    async exists(p) {
+      try {
+        await Filesystem.stat(at(p));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}

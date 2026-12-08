@@ -72,7 +72,10 @@ Every push that touches the app runs the **Android APK** workflow; download `col
 First launch: a splash screen with the COLOSSEUM logo, then **Log in** or **Sign up**, then **Connect OpenRouter**. The key you paste is checked with OpenRouter before it is saved, and the app then picks the free model with tool support and the largest context (change it in Settings).
 
 - Accounts are stored **on the phone only**: there is no COLOSSEUM server, so an account does not carry over to another device. Passwords are hashed (PBKDF2-SHA256, 600,000 rounds, random salt) and never stored.
-- Each account has its own OpenRouter key, kept in Android Keystore-backed storage. Settings shows the account, lets you change the key, and has **Log out**.
+- Each account has its own OpenRouter key (Android Keystore-backed storage), its own saved chats and its own workspace files. Settings shows the account, lets you change the key, and has **Log out**.
+- **Saved chats**: every chat is saved on the phone as you work; the clock button reopens or deletes them.
+- **Import from GitHub** (Files → Import): copies the text files of a public repository into the workspace after showing its license and size. Up to 400 files and 8 MB; images, binaries and dependency folders are left out. Nothing is run.
+- Open a file to **share** it with another app or **delete** it.
 
 ## Develop
 

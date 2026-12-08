@@ -1,11 +1,12 @@
 import { Share } from '@capacitor/share';
 import { ArrowLeft, Download, FileText, FolderOpen, RefreshCw, Share2, Star, Trash2, TriangleAlert, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { importFolder, planImport, runImport, type ImportPlan } from '../lib/github';
-import { deviceWorkspace } from '../lib/workspace';
+import { workspaceFor, type Workspace } from '../lib/workspace';
 import { Button } from '../ui';
 
-export default function Files({ active }: { active: boolean }) {
+export default function Files({ account, active }: { account: string; active: boolean }) {
+  const ws = useMemo(() => workspaceFor(account), [account]);
   const [files, setFiles] = useState<string[] | null>(null);
   const [open, setOpen] = useState<{ path: string; text: string }>();
   const [importing, setImporting] = useState(false);
@@ -14,8 +15,8 @@ export default function Files({ active }: { active: boolean }) {
 
   const refresh = useCallback(() => {
     setError('');
-    deviceWorkspace.list().then(setFiles, (e) => setError((e as Error).message));
-  }, []);
+    ws.list().then(setFiles, (e) => setError((e as Error).message));
+  }, [ws]);
 
   useEffect(() => {
     if (active) refresh();
@@ -23,7 +24,7 @@ export default function Files({ active }: { active: boolean }) {
 
   async function view(path: string) {
     try {
-      setOpen({ path, text: await deviceWorkspace.read(path) });
+      setOpen({ path, text: await ws.read(path) });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -41,7 +42,7 @@ export default function Files({ active }: { active: boolean }) {
   async function remove() {
     if (!confirm(`Delete ${open!.path}? This cannot be undone.`)) return;
     try {
-      await deviceWorkspace.remove(open!.path);
+      await ws.remove(open!.path);
       setOpen(undefined);
       refresh();
     } catch (e) {
@@ -112,6 +113,7 @@ export default function Files({ active }: { active: boolean }) {
       </ul>
       {importing && (
         <ImportSheet
+          ws={ws}
           onClose={() => setImporting(false)}
           onDone={(msg) => {
             setImporting(false);
@@ -126,7 +128,7 @@ export default function Files({ active }: { active: boolean }) {
 
 const kb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-function ImportSheet({ onClose, onDone }: { onClose: () => void; onDone: (msg: string) => void }) {
+function ImportSheet({ ws, onClose, onDone }: { ws: Workspace; onClose: () => void; onDone: (msg: string) => void }) {
   const [repo, setRepo] = useState('');
   const [plan, setPlan] = useState<ImportPlan>();
   const [exists, setExists] = useState(false);
@@ -142,7 +144,7 @@ function ImportSheet({ onClose, onDone }: { onClose: () => void; onDone: (msg: s
     setPlan(undefined);
     try {
       const p = await planImport(repo);
-      setExists(await deviceWorkspace.exists(importFolder(p)));
+      setExists(await ws.exists(importFolder(p)));
       setPlan(p);
     } catch (err) {
       setError((err as Error).message);
@@ -156,7 +158,7 @@ function ImportSheet({ onClose, onDone }: { onClose: () => void; onDone: (msg: s
     setProgress(0);
     setError('');
     try {
-      const r = await runImport(plan!, deviceWorkspace, setProgress, fetch, abort.current.signal);
+      const r = await runImport(plan!, ws, setProgress, fetch, abort.current.signal);
       const stopped = abort.current.signal.aborted ? ' Stopped early.' : '';
       onDone(`Imported ${r.written} files from ${plan!.fullName} into ${importFolder(plan!)}/.${r.skipped ? ` ${r.skipped} could not be downloaded or were binary.` : ''}${stopped}`);
     } catch (err) {

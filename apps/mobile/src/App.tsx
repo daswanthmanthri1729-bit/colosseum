@@ -85,7 +85,7 @@ export default function App() {
           <Chat account={user.email} apiKey={apiKey} model={model} openSettings={() => setTab('settings')} />
         </section>
         <section hidden={tab !== 'files'} className="h-full">
-          <Files active={tab === 'files'} />
+          <Files account={user.email} active={tab === 'files'} />
         </section>
         <section hidden={tab !== 'settings'} className="h-full">
           <Settings

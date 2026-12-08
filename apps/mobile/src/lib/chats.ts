@@ -1,5 +1,6 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import type { Message } from '@colosseum/core';
+import { accountDir } from './workspace';
 
 // Saved conversations, one JSON file each, in app-private storage under chats/<account>/.
 
@@ -25,8 +26,7 @@ export const titleFor = (messages: Message[]) => {
 };
 
 export function chatStore(account: string, files: Files = deviceFiles) {
-  // Hex keeps any email address safe as a folder name.
-  const dir = `chats/${Array.from(new TextEncoder().encode(account), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  const dir = `chats/${accountDir(account)}`;
   const file = (id: string) => {
     if (!/^[a-z0-9-]+$/.test(id)) throw new Error('Invalid chat id.');
     return `${dir}/${id}.json`;

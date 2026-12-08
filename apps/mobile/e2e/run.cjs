@@ -126,6 +126,23 @@ const server = http.createServer((req, res) => {
   await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 20000 });
   expect(true, 'logging back in goes straight to chat, with the key remembered');
 
+  // A second account on the same phone starts with an empty workspace and no chats.
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  await page.getByLabel('Name').fill('Bob');
+  await page.getByLabel('Email').fill('bob@example.com');
+  await page.getByLabel('Password').fill('another secret');
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  await page.getByLabel('OpenRouter API key').fill('sk-or-good', { timeout: 20000 });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Saved chats' }).click();
+  await page.getByText('No saved chats yet.').waitFor();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Files' }).click();
+  await page.getByText('No files yet.').waitFor();
+  expect(true, "another account on the phone cannot see the first account's files or chats");
+
   expect(errors.length === 0, `no errors in the app (${errors.join('; ')})`);
   await browser.close();
   server.close();
