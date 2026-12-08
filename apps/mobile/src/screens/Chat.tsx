@@ -1,8 +1,7 @@
 import { Check, FilePen, FilePlus, FileText, List, Loader2, Plus, Send, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { runAgent, SYSTEM_PROMPT, type Change } from '../lib/agent';
-import { diffLines } from '../lib/diff';
-import { chat, type Message, type ToolCall } from '../lib/openrouter';
+import { chat, diffLines, type Message, type ToolCall } from '@colosseum/core';
 import { deviceWorkspace } from '../lib/workspace';
 import { Button } from '../ui';
 
@@ -41,7 +40,7 @@ export default function Chat({ apiKey, model, openSettings }: Props) {
         ws: deviceWorkspace,
         chat: (msgs, tools) => {
           if (stopped.current) throw new Error('Stopped.');
-          return chat(apiKey, model, msgs, tools);
+          return chat({ apiKey, model, messages: msgs, tools });
         },
         approve: (change) => (stopped.current ? Promise.resolve(false) : new Promise((resolve) => setPending({ change, resolve }))),
         onMessage: (m) => setMessages((prev) => [...prev, m]),

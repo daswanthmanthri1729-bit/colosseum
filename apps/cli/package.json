@@ -1,0 +1,23 @@
+{
+  "name": "@colosseum/cli",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "colosseum": "dist/colosseum.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/colosseum.js \"--banner:js=#!/usr/bin/env node\"",
+    "test": "npm run build && vitest run"
+  },
+  "devDependencies": {
+    "@colosseum/core": "0.1.0",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

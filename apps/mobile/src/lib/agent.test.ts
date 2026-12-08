@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { runAgent, type Change } from './agent';
-import { assertFree, isFree, type Message, type Model } from './openrouter';
+import type { Message } from '@colosseum/core';
 import { safePath, type Workspace } from './workspace';
 
 describe('safePath', () => {
@@ -10,25 +10,6 @@ describe('safePath', () => {
   });
   it.each(['', '/etc/passwd', '../x', 'a/../../x', 'a//b', 'C:/x', 'a\\b', 'a/./b'])('rejects %j', (p) => {
     expect(() => safePath(p)).toThrow();
-  });
-});
-
-describe('free-model checks', () => {
-  const m = (pricing?: Record<string, string>): Model => ({ id: 'x', name: 'x', pricing });
-  it('is free only when every price is zero', () => {
-    expect(isFree(m({ prompt: '0', completion: '0', request: '0' }))).toBe(true);
-    expect(isFree(m({ prompt: '0', completion: '0.000001' }))).toBe(false);
-    expect(isFree(m({ prompt: '0', completion: '0', image: '0.01' }))).toBe(false);
-    expect(isFree(m({ prompt: '-1', completion: '-1' }))).toBe(false);
-    expect(isFree(m(undefined))).toBe(false);
-    expect(isFree(m({ prompt: '0' }))).toBe(false);
-  });
-
-  afterEach(() => vi.unstubAllGlobals());
-  it('refuses a model that became paid', async () => {
-    const models = [{ id: 'paid/model', name: 'p', pricing: { prompt: '0.001', completion: '0.002' } }];
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: models }))));
-    await expect(assertFree('paid/model')).rejects.toThrow(/no longer free/);
   });
 });
 
@@ -95,18 +76,7 @@ describe('runAgent', () => {
     const model = scripted([call('1', 'edit_file', { path: 'a.txt', old_text: 'x', new_text: 'y' }), { role: 'assistant', content: 'ok' }]);
     await runAgent([{ role: 'user', content: 'go' }], { ws, chat: model.chat, approve: async () => true, onMessage: () => {} });
     expect(ws.files['a.txt']).toBe('x x');
-    expect(model.seen[1].at(-1)).toMatchObject({ content: 'Error: old_text must occur exactly once in a.txt, found 2 times.' });
+    expect(model.seen[1].at(-1)).toMatchObject({ content: 'Error: The text to replace occurs 2 times; include more surrounding lines so it matches once.' });
   });
 });
 
-import { diffLines } from './diff';
-describe('diffLines', () => {
-  it('marks only the changed line', () => {
-    expect(diffLines('a\nb\nc', 'a\nB\nc')).toEqual([
-      { kind: ' ', text: 'a' },
-      { kind: '-', text: 'b' },
-      { kind: '+', text: 'B' },
-      { kind: ' ', text: 'c' },
-    ]);
-  });
-});

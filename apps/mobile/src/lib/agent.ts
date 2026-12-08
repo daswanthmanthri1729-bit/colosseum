@@ -1,4 +1,4 @@
-import type { Message, ToolCall } from './openrouter';
+import { applyEdit, parseArgs, runAgent as loop, type Message, type ToolCall } from '@colosseum/core';
 import { safePath, type Workspace } from './workspace';
 
 export const SYSTEM_PROMPT = `You are COLOSSEUM, a software engineering agent working inside a project workspace on the user's phone.
@@ -39,33 +39,16 @@ export interface AgentDeps {
   onMessage: (m: Message) => void;
 }
 
-const MAX_STEPS = 25;
 const MAX_READ = 100_000;
 
-/** Runs the tool loop until the model answers without tool calls. Returns the full conversation. */
-export async function runAgent(history: Message[], deps: AgentDeps): Promise<Message[]> {
-  const messages = [...history];
-  for (let step = 0; step < MAX_STEPS; step++) {
-    const reply = await deps.chat(messages, TOOLS);
-    messages.push(reply);
-    deps.onMessage(reply);
-    if (reply.role !== 'assistant' || !reply.tool_calls) return messages;
-    for (const call of reply.tool_calls) {
-      const result: Message = { role: 'tool', tool_call_id: call.id, content: await runTool(call, deps) };
-      messages.push(result);
-      deps.onMessage(result);
-    }
-  }
-  throw new Error(`Stopped after ${MAX_STEPS} steps without a final answer.`);
+export function runAgent(history: Message[], deps: AgentDeps): Promise<Message[]> {
+  return loop(history, { chat: (m) => deps.chat(m, TOOLS), runTool: (c) => runTool(c, deps), onMessage: deps.onMessage, maxSteps: 25 });
 }
 
 async function runTool(call: ToolCall, { ws, approve }: AgentDeps): Promise<string> {
-  let args: Record<string, string>;
-  try {
-    args = JSON.parse(call.function.arguments || '{}');
-  } catch {
-    return 'Error: tool arguments were not valid JSON.';
-  }
+  const parsed = parseArgs(call);
+  if (typeof parsed === 'string') return parsed;
+  const args = parsed as Record<string, string>;
   try {
     switch (call.function.name) {
       case 'list_files': {
@@ -85,9 +68,7 @@ async function runTool(call: ToolCall, { ws, approve }: AgentDeps): Promise<stri
       case 'edit_file': {
         const path = safePath(args.path);
         const before = await ws.read(path);
-        const count = args.old_text ? before.split(args.old_text).length - 1 : 0;
-        if (count !== 1) return `Error: old_text must occur exactly once in ${path}, found ${count} times.`;
-        return apply({ path, before, after: before.replace(args.old_text, () => args.new_text ?? '') }, ws, approve);
+        return apply({ path, before, after: applyEdit(before, args.old_text, args.new_text ?? '') }, ws, approve);
       }
       default:
         return `Error: unknown tool "${call.function.name}".`;

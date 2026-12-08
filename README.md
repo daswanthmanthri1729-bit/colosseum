@@ -1,35 +1,68 @@
 # COLOSSEUM
 
-An AI software engineering agent. The first app is for **Android**: you describe a change, and the agent reads and edits files in the app's workspace using free models from [OpenRouter](https://openrouter.ai). You approve every file change from a diff before it is saved.
+An AI software engineer that works on your code, powered by **free models from [OpenRouter](https://openrouter.ai)**.
 
-## What works today (`apps/mobile`)
+| App | Folder | What it is |
+|---|---|---|
+| **Terminal agent** | `apps/cli` | Works like Claude Code: run `colosseum` in a project and it explores, edits, runs commands and tests. Windows, macOS, Linux. |
+| **Android app** | `apps/mobile` | A chat agent that edits files in the app's own workspace. It cannot run code. |
+| Shared core | `packages/core` | OpenRouter client, the free-model check, the agent loop and the diff code, used by both apps. |
 
-- **Chat agent**: a tool-calling loop with `list_files`, `read_file`, `write_file` and `edit_file`. It stops after 25 steps, and you can stop it at any time.
-- **Approval**: every write or edit shows a line diff with Apply and Reject.
-- **Free models only**: Settings lists only models whose OpenRouter prices are all zero right now and that support tool use. The price is checked again before every request, and the app never falls back to another model.
-- **API key** stored with Android Keystore encryption (`@aparajita/capacitor-secure-storage`).
-- **Files** tab to browse and read workspace files.
-- Dark, light and system themes.
+## Terminal agent
 
-## Limits
+Requires Node.js 22.13 or newer.
 
-- On the phone, the agent cannot run commands, builds or tests. Android does not provide those tools to apps.
-- Chats are not saved between app restarts yet.
-- Files live only in the app's private storage; there is no export yet.
+```bash
+git clone https://github.com/daswanthmanthri1729-bit/colosseum.git
+cd colosseum
+npm install
+npm run build -w @colosseum/cli
+npm install -g ./apps/cli
+```
 
-## Get the APK
+Then, inside any project folder:
 
-Every push that touches the app runs the **Android APK** GitHub Actions workflow. Download `colosseum-debug-apk` from the run's artifacts, copy it to your phone, and install it (allow installs from unknown sources when prompted).
+```bash
+colosseum
+```
+
+On first run it asks for an OpenRouter API key (create one free at https://openrouter.ai/keys), or set `OPENROUTER_API_KEY`.
+
+**Tools the model can use**
+
+| Tool | What it does | Needs your approval |
+|---|---|---|
+| `Read` | Read a file with line numbers | Only for files that look like secrets (`.env`, keys) |
+| `Glob` | Find files by pattern | No |
+| `Grep` | Search file contents | No (secret files are skipped) |
+| `Edit` | Replace exact text in a file | Yes, shown as a diff |
+| `Write` | Create or overwrite a file | Yes, shown as a diff |
+| `Bash` | Run a command (PowerShell on Windows, bash elsewhere) | Yes |
+
+For each approval you can choose **Yes**, **Yes for the rest of this session** (all edits, or that exact command), or **No** with a note telling the agent what to do instead. File tools only work inside the folder you started in. `--accept-edits` skips edit approvals; commands always ask.
+
+**More**
+
+- `colosseum -p "task"` runs one task and exits. `colosseum "task"` starts a session with a first task.
+- `/model` lists free models and switches, `/clear` starts over, `/login` saves a key, `/exit` quits. Ctrl+C stops a running task.
+- Project instructions: `COLOSSEUM.md`, `CLAUDE.md` or `AGENTS.md` in the project folder are given to the model. They cannot override the approval rules.
+- Settings live in `~/.colosseum/config.json`, which is readable only by you on macOS and Linux.
+
+**Free models only.** Only models OpenRouter currently prices at zero, with tool support, are offered. The price is checked again before every request. If your model stops being free, COLOSSEUM stops and asks you to pick another; it never switches to a paid one.
+
+**Not built yet:** saving and resuming sessions, compacting long conversations, web fetch and search, sub-agents, MCP servers, `.gitignore`-aware search, and Markdown rendering. Free models are also much weaker than frontier models at long multi-step tasks.
+
+## Android app
+
+Every push that touches the app runs the **Android APK** workflow; download `colosseum-debug-apk` from the run's artifacts and install it. See `apps/mobile` for details. It can read and edit files in its own workspace but cannot run commands, because Android does not give apps those tools.
 
 ## Develop
 
 ```bash
 npm install
-npm test -w @colosseum/mobile          # unit tests
-npm run dev -w @colosseum/mobile       # browser preview at http://localhost:5173
-npm run sync -w @colosseum/mobile      # build and copy into the Android project
+npm test                      # all packages
+npm run dev -w @colosseum/mobile
+npm run sync -w @colosseum/mobile   # then open apps/mobile/android in Android Studio
 ```
 
-Then open `apps/mobile/android` in Android Studio to run it on a device or emulator.
-
-Stack: React 19, TypeScript, Vite, Tailwind CSS 4, Capacitor 8, Lucide icons, Vitest.
+The CLI test suite includes an end-to-end run of the built `colosseum` command against a local fake of the OpenRouter API. CI runs it on Windows, macOS and Linux.

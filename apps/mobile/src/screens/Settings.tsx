@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { fetchModels, freeToolModels, type Model } from '../lib/openrouter';
+import { fetchModels, freeToolModels, type Model } from '@colosseum/core';
 import type { Theme } from '../lib/settings';
 import { Button } from '../ui';
 
@@ -26,7 +26,7 @@ export default function Settings({ apiKey, onApiKey, model, onModel, theme, onTh
     setLoading(true);
     setModelError('');
     try {
-      if (force) await fetchModels(0);
+      if (force) await fetchModels(undefined, 0);
       setModels(await freeToolModels());
       setCheckedAt(new Date());
     } catch (e) {
