@@ -1,0 +1,9 @@
+{
+  "name": "colosseum",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  }
+}
