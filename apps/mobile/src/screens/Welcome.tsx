@@ -42,6 +42,7 @@ function useSubmit(action: () => Promise<void>) {
       await action();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
       setBusy(false);
     }
   };
@@ -60,11 +61,19 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [notice, setNotice] = useState('');
   const signup = mode === 'signup';
-  const { busy, error, submit } = useSubmit(async () => onUser(signup ? await signUp(name, email, password) : await logIn(email, password)));
+  const { busy, error, submit } = useSubmit(async () => {
+    setNotice('');
+    const u = signup ? await signUp(name, email, password) : await logIn(email, password);
+    if (u) return onUser(u);
+    setNotice(`We sent a confirmation link to ${email.trim()}. Open it, then log in here.`);
+    setPassword('');
+    setMode('login');
+  });
 
   return (
-    <Shell title={signup ? 'Create your account' : 'Welcome back'} subtitle={signup ? 'Your account is stored on this phone only.' : 'Log in to continue.'}>
+    <Shell title={signup ? 'Create your account' : 'Welcome back'} subtitle={signup ? 'One account for COLOSSEUM on all your devices.' : 'Log in to continue.'}>
       <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
         {signup && <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />}
         <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" required />
@@ -77,6 +86,11 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
           minLength={signup ? 8 : undefined}
           required
         />
+        {notice && (
+          <p className="rounded-ui border border-accent px-3 py-2 text-sm" role="status">
+            {notice}
+          </p>
+        )}
         <ErrorText text={error} />
         <Button type="submit" variant="primary" className="min-h-11" disabled={busy}>
           {busy ? (signup ? 'Creating account…' : 'Logging in…') : signup ? 'Sign up' : 'Log in'}
@@ -84,7 +98,7 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
       </form>
       <p className="text-center text-sm text-muted">
         {signup ? 'Already have an account?' : 'New to COLOSSEUM?'}{' '}
-        <button className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => setMode(signup ? 'login' : 'signup')}>
+        <button className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => (setMode(signup ? 'login' : 'signup'), setNotice(''))}>
           {signup ? 'Log in' : 'Sign up'}
         </button>
       </p>

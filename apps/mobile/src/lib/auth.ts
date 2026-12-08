@@ -1,69 +1,83 @@
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '../config';
 
-// shortcut: accounts live only on this device (no server), so they do not sync between phones; move to a hosted auth service when cross-device login is needed.
-// Everything is kept in Android Keystore-backed storage. On the web preview the plugin falls back to localStorage.
+// Accounts live in Supabase Auth, so the same login works on any phone.
+// The Supabase session and the OpenRouter key are kept in Android Keystore-backed storage (localStorage on the web preview).
+// The OpenRouter key never leaves the phone: it is stored per account here and only sent to OpenRouter.
 
 export interface User {
   name: string;
   email: string;
-}
-interface Account extends User {
-  salt: string;
-  hash: string;
 }
 export interface Store {
   get(key: string): Promise<unknown>;
   set(key: string, value: string): Promise<void>;
   remove(key: string): Promise<unknown>;
 }
+export type AuthClient = Pick<SupabaseClient['auth'], 'signUp' | 'signInWithPassword' | 'getSession' | 'signOut'>;
 
-const ITERATIONS = 600_000; // OWASP 2023 figure for PBKDF2-HMAC-SHA256
-const hex = (b: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
-const unhex = (s: string) => new Uint8Array(s.match(/../g)!.map((h) => parseInt(h, 16)));
+let client: AuthClient | undefined;
+const defaultAuth = () =>
+  (client ??= createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: {
+      storage: {
+        getItem: async (k) => {
+          const v = await SecureStorage.get(k);
+          return typeof v === 'string' ? v : null;
+        },
+        setItem: (k, v) => SecureStorage.set(k, v),
+        removeItem: (k) => SecureStorage.remove(k).then(() => undefined),
+      },
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+    },
+  }).auth);
+
 const normEmail = (e: string) => e.trim().toLowerCase();
-const accountKey = (email: string) => `account:${email}`;
 const apiKeyKey = (email: string) => `apikey:${email}`;
+const toUser = (u: { email?: string; user_metadata?: { name?: unknown } }): User => ({
+  email: u.email ?? '',
+  name: typeof u.user_metadata?.name === 'string' && u.user_metadata.name ? u.user_metadata.name : (u.email ?? '').split('@')[0],
+});
 
-async function hashPassword(password: string, salt: Uint8Array): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: salt as BufferSource, iterations: ITERATIONS }, key, 256));
+// Supabase's messages are written for developers; show people something they can act on.
+function friendly(e: { message: string; code?: string }): Error {
+  const m = e.message.toLowerCase();
+  if (e.code === 'invalid_credentials' || m.includes('invalid login')) return new Error('Email or password is incorrect.');
+  if (e.code === 'email_not_confirmed' || m.includes('not confirmed')) return new Error('Confirm your email first: open the link we sent you, then log in.');
+  if (e.code === 'user_already_exists' || m.includes('already registered')) return new Error('An account with this email already exists. Log in instead.');
+  if (e.code === 'over_email_send_rate_limit' || m.includes('rate limit')) return new Error('Too many attempts. Wait a minute and try again.');
+  if (m.includes('fetch') || m.includes('network')) return new Error('Could not reach the account server. Check your internet connection.');
+  return new Error(e.message);
 }
 
-async function readAccount(store: Store, email: string): Promise<Account | null> {
-  const raw = await store.get(accountKey(email));
-  return typeof raw === 'string' ? (JSON.parse(raw) as Account) : null;
-}
-
-export async function signUp(name: string, email: string, password: string, store: Store = SecureStorage): Promise<User> {
+/** Returns the new user, or null when the project requires email confirmation before the first login. */
+export async function signUp(name: string, email: string, password: string, auth: AuthClient = defaultAuth()): Promise<User | null> {
   name = name.trim();
   email = normEmail(email);
   if (!name) throw new Error('Enter your name.');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
   if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
-  if (await readAccount(store, email)) throw new Error('An account with this email already exists on this device. Log in instead.');
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const account: Account = { name, email, salt: hex(salt), hash: await hashPassword(password, salt) };
-  await store.set(accountKey(email), JSON.stringify(account));
-  await store.set('session', email);
-  return { name, email };
+  const { data, error } = await auth.signUp({ email, password, options: { data: { name } } });
+  if (error) throw friendly(error);
+  return data.session && data.user ? toUser(data.user) : null;
 }
 
-export async function logIn(email: string, password: string, store: Store = SecureStorage): Promise<User> {
-  email = normEmail(email);
-  const account = await readAccount(store, email);
-  // Same message for unknown email and wrong password, so the form does not reveal which accounts exist.
-  if (!account || (await hashPassword(password, unhex(account.salt))) !== account.hash) throw new Error('Email or password is incorrect.');
-  await store.set('session', email);
-  return { name: account.name, email };
+export async function logIn(email: string, password: string, auth: AuthClient = defaultAuth()): Promise<User> {
+  const { data, error } = await auth.signInWithPassword({ email: normEmail(email), password });
+  if (error) throw friendly(error);
+  return toUser(data.user);
 }
 
-export async function currentUser(store: Store = SecureStorage): Promise<User | null> {
-  const email = await store.get('session');
-  const account = typeof email === 'string' ? await readAccount(store, email) : null;
-  return account && { name: account.name, email: account.email };
+export async function currentUser(auth: AuthClient = defaultAuth()): Promise<User | null> {
+  const { data } = await auth.getSession();
+  return data.session ? toUser(data.session.user) : null;
 }
 
-export const logOut = (store: Store = SecureStorage) => store.remove('session').then(() => undefined);
+// scope 'local': signs out this phone only, and still clears the saved session when offline.
+export const logOut = async (auth: AuthClient = defaultAuth()) => void (await auth.signOut({ scope: 'local' }));
 
 export const loadApiKey = async (email: string, store: Store = SecureStorage) => {
   const v = await store.get(apiKeyKey(email));

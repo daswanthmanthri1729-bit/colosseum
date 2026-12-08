@@ -5,6 +5,7 @@ const { chromium, devices } = require('playwright-core');
 const http = require('http'); const fs = require('fs'); const path = require('path');
 const DIST = path.join(__dirname, '..', 'dist');
 const SHOTS = process.env.SHOTS;
+const SUPABASE = fs.readFileSync(path.join(__dirname, '..', 'src', 'config.ts'), 'utf8').match(/SUPABASE_URL = '([^']+)'/)[1];
 const expect = (ok, what) => { if (!ok) throw new Error(`Expected ${what}`); console.log(`ok - ${what}`); };
 
 // Static server for dist/, so the app runs from a real origin like it does in the Android WebView.
@@ -22,7 +23,7 @@ const server = http.createServer((req, res) => {
   const page = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/status of 40[01]/.test(m.text()) && errors.push(m.text()));
   page.on('dialog', (d) => d.accept()); // confirm() prompts
   const shot = (n) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${n}.png`) });
 
@@ -48,6 +49,34 @@ const server = http.createServer((req, res) => {
     }
     r.fulfill({ status: 404, headers: cors });
   });
+  // Fake Supabase Auth: the endpoints supabase-js calls for sign up, password login and logout.
+  const users = new Map();
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const session = (email) => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const user = { id: `id-${email}`, aud: 'authenticated', role: 'authenticated', email, user_metadata: { name: users.get(email).name }, app_metadata: {}, created_at: new Date().toISOString() };
+    return { access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: user.id, email, exp })}.sig`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user };
+  };
+  await page.route(`${SUPABASE}/auth/v1/**`, async (r) => {
+    const req = r.request(); const url = new URL(req.url());
+    if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    const body = req.postDataJSON() ?? {};
+    const fail = (code, msg) => r.fulfill({ status: 400, headers: cors, json: { code: 400, error_code: code, msg } });
+    if (url.pathname.endsWith('/signup')) {
+      if (users.has(body.email)) return fail('user_already_exists', 'User already registered');
+      const confirm = body.email.startsWith('confirm');
+      users.set(body.email, { password: body.password, name: body.data?.name, confirmed: !confirm });
+      return r.fulfill({ headers: cors, json: confirm ? { id: 'x', email: body.email, user_metadata: body.data } : session(body.email) });
+    }
+    if (url.pathname.endsWith('/token')) {
+      const u = users.get(body.email);
+      if (!u || u.password !== body.password) return fail('invalid_credentials', 'Invalid login credentials');
+      if (!u.confirmed) return fail('email_not_confirmed', 'Email not confirmed');
+      return r.fulfill({ headers: cors, json: session(body.email) });
+    }
+    if (url.pathname.endsWith('/logout')) return r.fulfill({ status: 204, headers: cors });
+    r.fulfill({ status: 404, headers: cors, json: {} });
+  });
   await page.route('https://api.github.com/**', (r) => {
     const url = r.request().url();
     if (url.endsWith('/repos/acme/demo')) return r.fulfill({ headers: cors, json: { full_name: 'acme/demo', description: 'A demo app', default_branch: 'main', license: { spdx_id: 'MIT' }, stargazers_count: 42 } });
@@ -68,6 +97,16 @@ const server = http.createServer((req, res) => {
   expect(await page.getByText('Code with free open models').isVisible(), 'the splash screen shows');
 
   await page.getByRole('heading', { name: 'Welcome back' }).waitFor();
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  await page.getByLabel('Name').fill('Cy');
+  await page.getByLabel('Email').fill('confirm@example.com');
+  await page.getByLabel('Password').fill('correct horse');
+  await page.getByRole('button', { name: 'Sign up' }).click();
+  await page.getByText('We sent a confirmation link to confirm@example.com').waitFor({ timeout: 20000 });
+  await page.getByLabel('Password').fill('correct horse');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  expect((await page.getByRole('alert').innerText({ timeout: 20000 })).includes('Confirm your email'), 'sign up asks to confirm the email when the server requires it');
+
   await page.getByRole('button', { name: 'Sign up' }).click();
   await page.getByLabel('Name').fill('Ada');
   await page.getByLabel('Email').fill('ada@example.com');

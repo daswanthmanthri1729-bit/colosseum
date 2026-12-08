@@ -1,34 +1,69 @@
 import { describe, expect, it } from 'vitest';
-import { currentUser, loadApiKey, logIn, logOut, saveApiKey, signUp, type Store } from './auth';
+import { currentUser, loadApiKey, logIn, logOut, saveApiKey, signUp, type AuthClient, type Store } from './auth';
 
-const memory = (): Store & { data: Map<string, string> } => {
+const memory = (): Store => {
   const data = new Map<string, string>();
-  return { data, get: async (k) => data.get(k) ?? null, set: async (k, v) => void data.set(k, v), remove: async (k) => data.delete(k) };
+  return { get: async (k) => data.get(k) ?? null, set: async (k, v) => void data.set(k, v), remove: async (k) => data.delete(k) };
 };
 
-describe('local accounts', () => {
-  it('signs up, logs out, and logs back in; never stores the password', async () => {
-    const s = memory();
-    expect(await signUp(' Ada ', 'Ada@Example.com ', 'correct horse', s)).toEqual({ name: 'Ada', email: 'ada@example.com' });
-    expect([...s.data.values()].join()).not.toContain('correct horse');
-    expect(await currentUser(s)).toEqual({ name: 'Ada', email: 'ada@example.com' });
-    await logOut(s);
-    expect(await currentUser(s)).toBeNull();
-    await expect(logIn('ada@example.com', 'wrong password', s)).rejects.toThrow('Email or password is incorrect.');
-    await expect(logIn('nobody@example.com', 'correct horse', s)).rejects.toThrow('Email or password is incorrect.');
-    expect(await logIn('ADA@example.com', 'correct horse', s)).toEqual({ name: 'Ada', email: 'ada@example.com' });
-  }, 30_000);
+// Fake of the four Supabase auth calls the app uses. `confirm` mimics a project with "Confirm email" turned on.
+function fakeAuth(confirm = false) {
+  const users = new Map<string, { password: string; name: string; confirmed: boolean }>();
+  let session: { user: object } | null = null;
+  const user = (email: string) => ({ email, user_metadata: { name: users.get(email)!.name } });
+  const err = (code: string, message: string) => ({ data: { user: null, session: null }, error: { code, message } });
+  const auth = {
+    async signUp({ email, password, options }: { email: string; password: string; options: { data: { name: string } } }) {
+      if (users.has(email)) return err('user_already_exists', 'User already registered');
+      users.set(email, { password, name: options.data.name, confirmed: !confirm });
+      session = confirm ? null : { user: user(email) };
+      return { data: { user: user(email), session }, error: null };
+    },
+    async signInWithPassword({ email, password }: { email: string; password: string }) {
+      const u = users.get(email);
+      if (!u || u.password !== password) return err('invalid_credentials', 'Invalid login credentials');
+      if (!u.confirmed) return err('email_not_confirmed', 'Email not confirmed');
+      session = { user: user(email) };
+      return { data: session, error: null };
+    },
+    getSession: async () => ({ data: { session }, error: null }),
+    signOut: async () => ((session = null), { error: null }),
+  };
+  return { auth: auth as unknown as AuthClient, users };
+}
 
-  it('validates sign-up input and refuses duplicates', async () => {
-    const s = memory();
-    await expect(signUp('', 'a@b.co', 'password1', s)).rejects.toThrow('Enter your name.');
-    await expect(signUp('A', 'not-an-email', 'password1', s)).rejects.toThrow('valid email');
-    await expect(signUp('A', 'a@b.co', 'short', s)).rejects.toThrow('at least 8');
-    await signUp('A', 'a@b.co', 'password1', s);
-    await expect(signUp('B', 'A@B.co', 'password2', s)).rejects.toThrow('already exists');
-  }, 30_000);
+describe('accounts', () => {
+  it('signs up, logs out, and logs back in', async () => {
+    const { auth } = fakeAuth();
+    expect(await signUp(' Ada ', 'Ada@Example.com ', 'correct horse', auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+    expect(await currentUser(auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+    await logOut(auth);
+    expect(await currentUser(auth)).toBeNull();
+    await expect(logIn('ada@example.com', 'wrong password', auth)).rejects.toThrow('Email or password is incorrect.');
+    await expect(logIn('nobody@example.com', 'correct horse', auth)).rejects.toThrow('Email or password is incorrect.');
+    expect(await logIn('ADA@example.com', 'correct horse', auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+  });
 
-  it('keeps a separate OpenRouter key per account', async () => {
+  it('returns null when the email must be confirmed first', async () => {
+    const { auth, users } = fakeAuth(true);
+    expect(await signUp('Ada', 'ada@example.com', 'correct horse', auth)).toBeNull();
+    expect(await currentUser(auth)).toBeNull();
+    await expect(logIn('ada@example.com', 'correct horse', auth)).rejects.toThrow('Confirm your email first');
+    users.get('ada@example.com')!.confirmed = true;
+    expect(await logIn('ada@example.com', 'correct horse', auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+  });
+
+  it('validates sign-up input before calling the server, and refuses duplicates', async () => {
+    const { auth, users } = fakeAuth();
+    await expect(signUp('', 'a@b.co', 'password1', auth)).rejects.toThrow('Enter your name.');
+    await expect(signUp('A', 'not-an-email', 'password1', auth)).rejects.toThrow('valid email');
+    await expect(signUp('A', 'a@b.co', 'short', auth)).rejects.toThrow('at least 8');
+    expect(users.size).toBe(0);
+    await signUp('A', 'a@b.co', 'password1', auth);
+    await expect(signUp('B', 'A@B.co', 'password2', auth)).rejects.toThrow('already exists');
+  });
+
+  it('keeps a separate OpenRouter key per account, on the phone only', async () => {
     const s = memory();
     await saveApiKey('a@b.co', 'sk-or-a', s);
     expect(await loadApiKey('a@b.co', s)).toBe('sk-or-a');
