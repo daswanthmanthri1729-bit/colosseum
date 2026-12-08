@@ -15,7 +15,7 @@ export interface Store {
   set(key: string, value: string): Promise<void>;
   remove(key: string): Promise<unknown>;
 }
-export type AuthClient = Pick<SupabaseClient['auth'], 'signUp' | 'signInWithPassword' | 'getSession' | 'signOut' | 'resetPasswordForEmail' | 'verifyOtp' | 'updateUser'>;
+export type AuthClient = Pick<SupabaseClient['auth'], 'signUp' | 'signInWithPassword' | 'getSession' | 'signOut' | 'resetPasswordForEmail' | 'verifyOtp' | 'updateUser' | 'signInWithOAuth' | 'exchangeCodeForSession'>;
 
 let client: SupabaseClient | undefined;
 export const supabase = () =>
@@ -32,6 +32,7 @@ export const supabase = () =>
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
+      flowType: 'pkce', // OAuth returns a one-time code that only this app (holding the verifier) can exchange
     },
   }));
 const defaultAuth = (): AuthClient => supabase().auth;
@@ -41,7 +42,7 @@ const normEmail = (e: string) => e.trim().toLowerCase();
 const apiKeyKey = (email: string) => `apikey:${email}`;
 const toUser = (u: { email?: string; user_metadata?: { name?: unknown } }): User => ({
   email: u.email ?? '',
-  name: typeof u.user_metadata?.name === 'string' && u.user_metadata.name ? u.user_metadata.name : (u.email ?? '').split('@')[0],
+  name: typeof u.user_metadata?.name === 'string' && u.user_metadata.name ? u.user_metadata.name : (u.email ?? '').split('@')[0], // Google fills `name` too
 });
 
 // Supabase's messages are written for developers; show people something they can act on.
@@ -96,6 +97,40 @@ export async function resetPassword(email: string, code: string, password: strin
   const verified = await auth.verifyOtp({ email: normEmail(email), token: code, type: 'recovery' });
   if (verified.error) throw new Error('That code is wrong or has expired. Send a new one.');
   const { data, error } = await auth.updateUser({ password });
+  if (error) throw friendly(error);
+  return toUser(data.user);
+}
+
+// Google login: the system browser shows Google, then Supabase sends the browser back to this app link.
+// Supabase must list it under Authentication -> URL Configuration -> Redirect URLs.
+export const OAUTH_REDIRECT = 'dev.colosseum.app://login-callback';
+
+/** True when Google is turned on for the Supabase project, so the app never shows a button that cannot work. */
+export async function googleEnabled(fetchFn: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const r = await fetchFn(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_PUBLISHABLE_KEY } });
+    return r.ok && (await r.json()).external?.google === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function googleLoginUrl(auth: AuthClient = defaultAuth()): Promise<string> {
+  const { data, error } = await auth.signInWithOAuth({ provider: 'google', options: { redirectTo: OAUTH_REDIRECT, skipBrowserRedirect: true } });
+  if (error || !data.url) throw friendly(error ?? { message: 'Could not start Google login.' });
+  return data.url;
+}
+
+/** Finishes a login from the app link. Returns null for links that are not the login callback. */
+export async function finishOAuth(url: string, auth: AuthClient = defaultAuth()): Promise<User | null> {
+  if (url.split(/[?#]/)[0] !== OAUTH_REDIRECT) return null;
+  const u = new URL(url);
+  const params = new URLSearchParams(u.search || u.hash.slice(1));
+  const problem = params.get('error_description') ?? params.get('error');
+  if (problem) throw new Error(`Google login failed: ${problem}`);
+  const code = params.get('code');
+  if (!code) throw new Error('Google login did not finish. Try again.');
+  const { data, error } = await auth.exchangeCodeForSession(code);
   if (error) throw friendly(error);
   return toUser(data.user);
 }

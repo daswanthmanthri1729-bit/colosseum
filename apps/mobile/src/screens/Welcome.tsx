@@ -1,6 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { App as NativeApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { checkKey } from '@colosseum/core';
-import { logIn, requestPasswordReset, resetPassword, signUp, type User } from '../lib/auth';
+import { finishOAuth, googleEnabled, googleLoginUrl, logIn, requestPasswordReset, resetPassword, signUp, type User } from '../lib/auth';
 import { Button, Field, Logo } from '../ui';
 
 export function Splash() {
@@ -34,8 +36,8 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: ReactNo
 function useSubmit(action: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
     setError('');
     try {
@@ -46,7 +48,7 @@ function useSubmit(action: () => Promise<void>) {
       setBusy(false);
     }
   };
-  return { busy, error, submit };
+  return { busy, error, setError, submit };
 }
 
 const ErrorText = ({ text }: { text: string }) =>
@@ -97,6 +99,8 @@ function ResetPassword({ email, setEmail, onUser, onBack }: { email: string; set
   );
 }
 
+let launchUrlUsed = false; // the launch URL stays the same for the whole run; use it once
+
 export function Auth({ onUser }: { onUser: (u: User) => void }) {
   const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [name, setName] = useState('');
@@ -104,13 +108,35 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
   const [password, setPassword] = useState('');
   const [notice, setNotice] = useState('');
   const signup = mode === 'signup';
-  const { busy, error, submit } = useSubmit(async () => {
+  const [google, setGoogle] = useState(false);
+  const { busy, error, setError, submit } = useSubmit(async () => {
     setNotice('');
     const u = signup ? await signUp(name, email, password) : await logIn(email, password);
     if (u) return onUser(u);
     setNotice(`We sent a confirmation link to ${email.trim()}. Open it, then log in here.`);
     setPassword('');
     setMode('login');
+  });
+
+  useEffect(() => {
+    void googleEnabled().then(setGoogle);
+    // Google sends the browser back to the app link; finish the login here. A cold start brings the link as the launch URL.
+    const finish = async (url?: string) => {
+      if (!url) return;
+      try {
+        const u = await finishOAuth(url);
+        if (u) (Browser.close().catch(() => {}), onUser(u));
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    };
+    if (!launchUrlUsed) (launchUrlUsed = true), void NativeApp.getLaunchUrl().then((l) => finish(l?.url), () => {});
+    const sub = NativeApp.addListener('appUrlOpen', ({ url }) => void finish(url));
+    return () => void sub.then((h) => h.remove());
+  }, [onUser, setError]);
+  const googleLogin = useSubmit(async () => {
+    setError('');
+    await Browser.open({ url: await googleLoginUrl() });
   });
 
   if (mode === 'reset') return <ResetPassword email={email} setEmail={setEmail} onUser={onUser} onBack={() => setMode('login')} />;
@@ -143,6 +169,19 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
           {busy ? (signup ? 'Creating account…' : 'Logging in…') : signup ? 'Sign up' : 'Log in'}
         </Button>
       </form>
+      {google && (
+        <>
+          <div className="flex items-center gap-3 text-xs text-muted" aria-hidden>
+            <span className="h-px flex-1 bg-line" />
+            or
+            <span className="h-px flex-1 bg-line" />
+          </div>
+          <Button variant="secondary" className="min-h-11" disabled={googleLogin.busy} onClick={() => void googleLogin.submit()}>
+            Continue with Google
+          </Button>
+          <ErrorText text={googleLogin.error} />
+        </>
+      )}
       <p className="text-center text-sm text-muted">
         {signup ? 'Already have an account?' : 'New to COLOSSEUM?'}{' '}
         <button className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => (setMode(signup ? 'login' : 'signup'), setNotice(''))}>

@@ -67,6 +67,7 @@ const server = http.createServer((req, res) => {
   await on(`${SUPABASE}/auth/v1/**`, async (r) => {
     const req = r.request(); const url = new URL(req.url());
     if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    if (url.pathname.endsWith('/settings')) return r.fulfill({ headers: cors, json: { external: { email: true, google: true }, disable_signup: false } });
     const body = req.postDataJSON() ?? {};
     const fail = (code, msg) => r.fulfill({ status: 400, headers: cors, json: { code: 400, error_code: code, msg } });
     if (url.pathname.endsWith('/signup')) {
@@ -144,6 +145,16 @@ const server = http.createServer((req, res) => {
   expect(await page.getByText('Code with free open models').isVisible(), 'the splash screen shows');
 
   await page.getByRole('heading', { name: 'Welcome back' }).waitFor();
+  await page.context().route(`${SUPABASE}/auth/v1/authorize**`, (r) => r.fulfill({ body: 'Google sign-in page' }));
+  const [google] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Continue with Google' }).click()]);
+  await google.waitForURL(/authorize/);
+  const auth = new URL(google.url());
+  expect(
+    auth.searchParams.get('provider') === 'google' && auth.searchParams.get('redirect_to') === 'dev.colosseum.app://login-callback' && auth.searchParams.get('code_challenge_method') === 's256' && !!auth.searchParams.get('code_challenge'),
+    'Continue with Google opens Google sign-in that returns to the app, protected by PKCE',
+  );
+  await google.close();
+
   await page.getByRole('button', { name: 'Sign up' }).click();
   await page.getByLabel('Name').fill('Cy');
   await page.getByLabel('Email').fill('confirm@example.com');
