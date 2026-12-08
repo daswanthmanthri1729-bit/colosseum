@@ -4,6 +4,7 @@ import type { EnvInfo } from '../../../shared/api';
 import { call, errorText } from '../api';
 import { useApp } from '../context';
 import { Badge, Button, Card, ErrorBox, Input, PageHeader, Spinner } from '../ui';
+import { AccountPanel } from './Account';
 import { AutonomyPicker, ThemePicker } from './Onboarding';
 
 function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
@@ -54,6 +55,9 @@ export default function Settings() {
       <PageHeader title="Settings" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl px-6">
+          <Section title="COLOSSEUM account" description="Optional. Syncs your conversations with the Android and terminal apps. Your OpenRouter key never goes to the account.">
+            <AccountPanel />
+          </Section>
           <Section title="Profile" description="Shown in greetings. Stays on this computer.">
             <form
               className="flex max-w-md gap-2"

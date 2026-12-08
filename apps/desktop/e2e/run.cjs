@@ -36,12 +36,17 @@ const server = http.createServer(async (req, res) => {
 const expect = (ok, what) => { if (!ok) throw new Error(`Expected ${what}`); console.log(`ok - ${what}`); };
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  // Fake Supabase: Ada already has an account and one chat she made on her phone.
+  const cloud = await (await import('../../../packages/core/testing/fake-supabase.mjs')).startFakeSupabase();
+  global.CLOUD = cloud;
+  cloud.users.set('ada@example.com', { password: 'correct horse', name: 'Ada' });
+  cloud.chats.set('ada@example.com/phone-1', { owner: 'ada@example.com', id: 'phone-1', title: 'Started on my phone', updated_at: 5, messages: [{ role: 'user', content: 'Started on my phone' }, { role: 'assistant', content: 'Phone answer here.' }] });
   fs.mkdirSync(S, { recursive: true }); fs.mkdirSync(path.join(D, 'proj'));
   execSync('git init -q -b main && git -c user.email=t@t -c user.name=T commit -q --allow-empty -m "Initial commit"', { cwd: path.join(D, 'proj') });
   const app = await electron.launch({
     // COLOSSEUM_EXE: test an installed/packaged build instead of the dev build.
     executablePath: process.env.COLOSSEUM_EXE || require(require.resolve('electron', { paths: [APP] })), args: process.env.COLOSSEUM_EXE ? ['--no-sandbox'] : [APP, '--no-sandbox'], cwd: APP,
-    env: { ...process.env, COLOSSEUM_BASE_URL: `http://127.0.0.1:${server.address().port}`, COLOSSEUM_USER_DATA: path.join(D, 'ud'), COLOSSEUM_TEST_PICK_FOLDER: path.join(D, 'proj'), OPENROUTER_API_KEY: '', GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'ada@example.com', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'ada@example.com' },
+    env: { ...process.env, COLOSSEUM_BASE_URL: `http://127.0.0.1:${server.address().port}`, COLOSSEUM_USER_DATA: path.join(D, 'ud'), COLOSSEUM_SUPABASE_URL: cloud.url, COLOSSEUM_TEST_PICK_FOLDER: path.join(D, 'proj'), OPENROUTER_API_KEY: '', GIT_AUTHOR_NAME: 'Ada', GIT_AUTHOR_EMAIL: 'ada@example.com', GIT_COMMITTER_NAME: 'Ada', GIT_COMMITTER_EMAIL: 'ada@example.com' },
   });
   const page = await app.firstWindow(); global.P = page; await page.setViewportSize({ width: 1400, height: 880 });
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -106,8 +111,33 @@ const expect = (ok, what) => { if (!ok) throw new Error(`Expected ${what}`); con
   await page.keyboard.press('Enter');
   await page.locator('.xterm-rows').getByText('term-42').waitFor({ timeout: 10000 });
   expect(true, 'the terminal runs a real shell in the project folder'); await shot('20-terminal');
+  await page.keyboard.press('Control+j');
+
+  // COLOSSEUM account: log in, sync, and continue a chat that started on the phone.
+  page.on('dialog', (d) => d.accept());
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings' }).click();
+  await page.getByLabel('Email').fill('ada@example.com');
+  await page.getByLabel('Password').fill('wrong password');
+  await btn('Log in').click();
+  expect((await page.getByRole('alert').first().innerText({ timeout: 10000 })).includes('incorrect'), 'a wrong account password is refused');
+  await page.getByLabel('Password').fill('correct horse');
+  await btn('Log in').click();
+  await page.getByText('ada@example.com · chats sync with your other devices').waitFor({ timeout: 10000 });
+  await shot('21-account');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'History' }).click();
+  await page.getByText('Synced with your account.', { exact: false }).waitFor({ timeout: 10000 });
+  const uploaded = [...cloud.chats.values()];
+  expect(uploaded.some((c) => c.owner === 'ada@example.com' && c.messages.some((m) => String(m.content).includes('Hello from COLOSSEUM'))) && uploaded.every((c) => c.messages.every((m) => m.role !== 'system')),
+    'the desktop conversation is uploaded to the account, without the desktop system prompt');
+  await page.getByText('From your other devices', { exact: false }).waitFor();
+  await shot('22-history-synced');
+  await page.getByRole('button', { name: /^Started on my phone/ }).click();
+  await page.getByText('Phone answer here.').waitFor({ timeout: 10000 });
+  expect(true, 'a chat from the phone opens in the current project');
+
   expect(errors.length === 0, `no errors in the app (${errors.join('; ')})`);
   await app.close();
   server.close();
+  cloud.close();
   console.log('All desktop end-to-end checks passed.');
 })().catch(async (e) => { console.error('FAILED', e.message.split('\n')[0]); await global.P?.screenshot({ path: path.join(S, 'FAIL.png') }); console.error((await global.P?.locator('body').innerText())?.slice(0, 1500)); server.close(); process.exit(1); });

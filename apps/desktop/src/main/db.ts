@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { Message } from '@colosseum/core';
+import { newChatId, type ChatStore, type ChatSummary, type Message, type SavedChat } from '@colosseum/core';
 import type { Agent, ConversationSummary, McpServer, Project } from '../shared/api';
 
 const SCHEMA = `
@@ -58,6 +58,14 @@ export class Db {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     this.db.exec(SCHEMA);
+    // Sync columns, added to databases created before accounts existed. A conversation from another device has root ''.
+    const cols = (this.db.prepare('PRAGMA table_info(conversations)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('cloud_id')) {
+      this.db.exec('ALTER TABLE conversations ADD COLUMN cloud_id TEXT; ALTER TABLE conversations ADD COLUMN synced_at INTEGER; ALTER TABLE conversations ADD COLUMN account TEXT;');
+      const set = this.db.prepare('UPDATE conversations SET cloud_id = ? WHERE id = ?');
+      for (const { id } of this.db.prepare('SELECT id FROM conversations').all() as { id: number }[]) set.run(newChatId(), id);
+      this.db.exec('CREATE UNIQUE INDEX conversations_cloud_id ON conversations (cloud_id)');
+    }
     const insert = this.db.prepare('INSERT OR IGNORE INTO agents VALUES (?, ?, ?, ?, ?, ?, 1)');
     for (const a of BUILTIN_AGENTS) insert.run(a.id, a.name, a.description, a.prompt, a.model, JSON.stringify(a.tools));
   }
@@ -97,7 +105,7 @@ export class Db {
 
   createConversation(root: string, title: string, agentId: string, model: string): number {
     const now = Date.now();
-    const r = this.db.prepare('INSERT INTO conversations (root, title, agent_id, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(root, title, agentId, model, now, now);
+    const r = this.db.prepare('INSERT INTO conversations (root, title, agent_id, model, created_at, updated_at, cloud_id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(root, title, agentId, model, now, now, newChatId());
     return Number(r.lastInsertRowid);
   }
 
@@ -111,6 +119,52 @@ export class Db {
       ? this.db.prepare('SELECT * FROM conversations WHERE root = ? ORDER BY updated_at DESC').all(root)
       : this.db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC LIMIT 500').all()) as unknown as ConvRow[];
     return rows.map(toSummary);
+  }
+
+  /** Moves a conversation from another device into a project, so it can be continued there. */
+  adoptConversation(id: number, root: string) {
+    this.db.prepare("UPDATE conversations SET root = ? WHERE id = ? AND root = ''").run(root, id);
+  }
+
+  cloudId(id: number): string | undefined {
+    return (this.db.prepare('SELECT cloud_id FROM conversations WHERE id = ?').get(id) as { cloud_id: string } | undefined)?.cloud_id;
+  }
+
+  /**
+   * This computer's conversations as a chat store for one account. Conversations another account synced are left out,
+   * so logging in with a different account never uploads or deletes them; never-synced ones join the first account to sync.
+   */
+  chatsFor(account: string): ChatStore {
+    const mine = 'cloud_id = ? AND (account IS NULL OR account = ?)';
+    const row = (id: string) => this.db.prepare(`SELECT * FROM conversations WHERE ${mine}`).get(id, account) as (ConvRow & { synced_at: number | null }) | undefined;
+    return {
+      list: async () =>
+        (this.db.prepare('SELECT cloud_id, title, updated_at, synced_at FROM conversations WHERE account IS NULL OR account = ?').all(account) as { cloud_id: string; title: string; updated_at: number; synced_at: number | null }[]).map(
+          (r): ChatSummary => ({ id: r.cloud_id, title: r.title, updatedAt: r.updated_at, syncedAt: r.synced_at ?? undefined }),
+        ),
+      load: async (id) => {
+        const r = row(id);
+        if (!r) throw new Error('Conversation not found.');
+        return { id, title: r.title, updatedAt: r.updated_at, syncedAt: r.synced_at ?? undefined, messages: this.messages(r.id) };
+      },
+      save: async (chat: SavedChat) => {
+        this.db.exec('BEGIN');
+        try {
+          let id = row(chat.id)?.id;
+          if (id === undefined)
+            id = Number(this.db.prepare("INSERT INTO conversations (root, title, agent_id, model, created_at, updated_at, cloud_id) VALUES ('', ?, 'developer', '', ?, ?, ?)").run(chat.title, chat.updatedAt, chat.updatedAt, chat.id).lastInsertRowid);
+          this.db.prepare('UPDATE conversations SET title = ?, updated_at = ?, synced_at = ?, account = ? WHERE id = ?').run(chat.title, chat.updatedAt, chat.syncedAt ?? null, account, id);
+          this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
+          const insert = this.db.prepare('INSERT INTO messages VALUES (?, ?, ?)');
+          chat.messages.filter((m) => m.role !== 'system').forEach((m, i) => insert.run(id, i, JSON.stringify(m)));
+          this.db.exec('COMMIT');
+        } catch (e) {
+          this.db.exec('ROLLBACK');
+          throw e;
+        }
+      },
+      remove: async (id) => void this.db.prepare(`DELETE FROM conversations WHERE ${mine}`).run(id, account),
+    };
   }
 
   deleteConversation(id: number) {

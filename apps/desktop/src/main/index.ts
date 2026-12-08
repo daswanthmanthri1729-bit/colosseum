@@ -5,6 +5,7 @@ import pty from '@lydell/node-pty';
 import { freeToolModels, fetchModels, OPENROUTER_URL } from '@colosseum/core';
 import { resolveInRoot, runTool } from '@colosseum/tools';
 import type { Api, AppSettings, Autonomy, Channel, Events, McpServer, McpStatus, Theme } from '../shared/api';
+import { accountService } from './account';
 import { AgentRunner } from './agent';
 import { Db } from './db';
 import { detect } from './env';
@@ -115,6 +116,7 @@ const skillsFor = (root?: string) =>
   );
 
 let runner: AgentRunner;
+let account: ReturnType<typeof accountService>;
 
 async function pickFolder(title: string): Promise<string | null> {
   // Automated tests answer the folder dialog through this variable; it cannot be set from the UI.
@@ -218,7 +220,15 @@ const handlers: { [K in Channel]: (...args: unknown[]) => ReturnType<Api[K]> | P
     if (!summary) throw new Error('Conversation not found.');
     return { summary, messages: db.messages(summary.id) };
   },
-  'conversations:delete': (id) => db.deleteConversation(Number(id)),
+  'conversations:delete': (id) => account.remove(Number(id)),
+  'conversations:adopt': (id, root) => db.adoptConversation(Number(id), projectRoot(root)),
+  'account:get': () => account.user(),
+  'account:signUp': (name, email, password) => account.signUp(str(name, 'name', 100), str(email, 'email', 320), str(password, 'password', 200)),
+  'account:logIn': (email, password) => account.logIn(str(email, 'email', 320), str(password, 'password', 200)),
+  'account:logOut': () => account.logOut(),
+  'account:requestReset': (email) => account.requestReset(str(email, 'email', 320)),
+  'account:reset': (email, code, password) => account.reset(str(email, 'email', 320), str(code, 'code', 20), str(password, 'password', 200)),
+  'chats:sync': () => account.sync(),
   'agents:list': () => db.agents(),
   'agents:save': (agent) => {
     const a = (agent ?? {}) as Record<string, unknown>;
@@ -368,6 +378,8 @@ app.whenReady().then(async () => {
   if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') safeStorage.setUsePlainTextEncryption(true);
   await mkdir(app.getPath('userData'), { recursive: true });
   db = new Db(path.join(app.getPath('userData'), 'colosseum.db'));
+  account = accountService(db);
+  await account.init();
   runner = new AgentRunner({
     db, base: BASE,
     apiKey: readApiKey,
@@ -378,7 +390,10 @@ app.whenReady().then(async () => {
       const c = mcpClients.get(s.id);
       return c?.state === 'connected' ? [{ server: s.id, client: c.client }] : [];
     }),
-    emit: (e) => send('agent:event', e),
+    emit: (e) => {
+      send('agent:event', e);
+      if (e.type === 'done') account.syncSoon();
+    },
   });
   registerIpc();
   createWindow();

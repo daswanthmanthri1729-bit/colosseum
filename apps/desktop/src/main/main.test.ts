@@ -2,6 +2,8 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { syncedChats, type ChatStore, type SavedChat } from '@colosseum/core';
 import { permissionsFor } from './agent';
 import { BUILTIN_AGENTS, Db } from './db';
 import { McpClient, mcpToolName } from './mcp';
@@ -24,6 +26,61 @@ describe('Db', () => {
     expect(db.messages(id)).toEqual([]);
     db.deleteAgent('developer');
     expect(db.agents().some((a) => a.id === 'developer')).toBe(true); // built-ins cannot be deleted
+    db.close();
+  });
+
+  const memoryCloud = () => {
+    const rows = new Map<string, SavedChat>();
+    const cloud: ChatStore = {
+      list: async () => [...rows.values()].map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
+      load: async (id) => structuredClone(rows.get(id)!),
+      save: async (c) => void rows.set(c.id, structuredClone({ ...c, syncedAt: undefined, messages: c.messages.filter((m) => m.role !== 'system') })),
+      remove: async (id) => void rows.delete(id),
+    };
+    return { cloud, rows };
+  };
+
+  it('syncs conversations with an account, and brings in chats from other devices without a folder', async () => {
+    const db = new Db(path.join(await tmp(), 'c.db'));
+    const { cloud, rows } = memoryCloud();
+    const id = db.createConversation('/p', 'Fix bug', 'developer', 'm:free');
+    db.saveMessages(id, [{ role: 'user', content: 'Fix bug' }], 'm:free');
+    rows.set('phone-1', { id: 'phone-1', title: 'From the phone', updatedAt: 5, messages: [{ role: 'user', content: 'From the phone' }] });
+    const sync = syncedChats(db.chatsFor('ada@example.com'), cloud);
+    await sync.list();
+    expect(rows.get(db.cloudId(id)!)?.title).toBe('Fix bug');
+    const phone = db.conversations().find((c) => c.title === 'From the phone')!;
+    expect(phone.root).toBe(''); // shown under "From your other devices"
+    expect(db.messages(phone.id)).toEqual([{ role: 'user', content: 'From the phone' }]);
+    db.adoptConversation(phone.id, '/p');
+    expect(db.conversation(phone.id)?.root).toBe('/p');
+    db.adoptConversation(id, '/elsewhere');
+    expect(db.conversation(id)?.root).toBe('/p'); // only conversations without a folder can be adopted
+    db.close();
+  });
+
+  it('never uploads or deletes another account\'s conversations on a shared computer', async () => {
+    const db = new Db(path.join(await tmp(), 'c.db'));
+    const ada = memoryCloud();
+    const bob = memoryCloud();
+    db.createConversation('/p', 'Ada work', 'developer', 'm');
+    await syncedChats(db.chatsFor('ada@example.com'), ada.cloud).list();
+    await syncedChats(db.chatsFor('bob@example.com'), bob.cloud).list();
+    expect(bob.rows.size).toBe(0);
+    expect(db.conversations().map((c) => c.title)).toEqual(['Ada work']); // not deleted as "gone from Bob's account"
+    db.close();
+  });
+
+  it('adds sync ids to conversations in a database from an older version', async () => {
+    const file = path.join(await tmp(), 'old.db');
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE conversations (id INTEGER PRIMARY KEY AUTOINCREMENT, root TEXT NOT NULL, title TEXT NOT NULL, agent_id TEXT NOT NULL,
+      model TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      INSERT INTO conversations (root, title, agent_id, model, created_at, updated_at) VALUES ('/p', 'Old', 'developer', 'm', 1, 1);`);
+    old.close();
+    const db = new Db(file);
+    expect(db.cloudId(1)).toMatch(/^[a-z0-9-]+$/);
+    expect(db.conversations()[0].title).toBe('Old');
     db.close();
   });
 });

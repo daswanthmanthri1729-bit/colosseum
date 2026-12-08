@@ -32,6 +32,11 @@ export interface Project {
   openedAt: number;
 }
 
+export interface AccountUser {
+  name: string;
+  email: string;
+}
+
 export interface ConversationSummary {
   id: number;
   root: string;
@@ -156,6 +161,14 @@ export interface Api {
   'conversations:list': (root?: string) => ConversationSummary[];
   'conversations:get': (id: number) => { summary: ConversationSummary; messages: Message[] };
   'conversations:delete': (id: number) => void;
+  'conversations:adopt': (id: number, root: string) => void;
+  'account:get': () => AccountUser | null;
+  'account:signUp': (name: string, email: string, password: string) => AccountUser | null;
+  'account:logIn': (email: string, password: string) => AccountUser;
+  'account:logOut': () => void;
+  'account:requestReset': (email: string) => void;
+  'account:reset': (email: string, code: string, password: string) => AccountUser;
+  'chats:sync': () => { account: boolean; error?: string };
   'agents:list': () => Agent[];
   'agents:save': (agent: Agent) => Agent[];
   'agents:delete': (id: string) => Agent[];
@@ -195,7 +208,8 @@ export const CHANNELS = [
   'projects:recent', 'projects:open', 'projects:create', 'projects:remove',
   'files:list', 'files:read', 'files:write', 'files:search',
   'agent:start', 'agent:approve', 'agent:stop', 'agent:running',
-  'conversations:list', 'conversations:get', 'conversations:delete',
+  'conversations:list', 'conversations:get', 'conversations:delete', 'conversations:adopt',
+  'account:get', 'account:signUp', 'account:logIn', 'account:logOut', 'account:requestReset', 'account:reset', 'chats:sync',
   'agents:list', 'agents:save', 'agents:delete',
   'terminal:create', 'terminal:write', 'terminal:resize', 'terminal:kill',
   'git:status', 'git:fileDiff', 'git:commit', 'git:log', 'git:branches', 'git:checkout', 'git:init',
