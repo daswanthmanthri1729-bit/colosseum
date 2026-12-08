@@ -82,7 +82,7 @@ export default function App() {
       {/* Screens stay mounted so chat and form state survive tab switches. */}
       <main className="min-h-0 flex-1">
         <section hidden={tab !== 'chat'} className="h-full">
-          <Chat apiKey={apiKey} model={model} openSettings={() => setTab('settings')} />
+          <Chat account={user.email} apiKey={apiKey} model={model} openSettings={() => setTab('settings')} />
         </section>
         <section hidden={tab !== 'files'} className="h-full">
           <Files active={tab === 'files'} />

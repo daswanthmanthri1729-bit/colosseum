@@ -63,7 +63,8 @@ const expect = (ok, what) => { if (!ok) throw new Error(`Expected ${what}`); con
   await page.getByRole('textbox', { name: 'Message' }).fill('Create hello.js that prints a greeting and run it');
   await btn('Send').click();
   await page.getByRole('dialog').waitFor({ timeout: 15000 }); await shot('05-approve-edit'); await btn('Allow').click();
-  await page.getByRole('dialog').waitFor({ timeout: 15000 }); expect((await page.getByRole('dialog').innerText()).includes('node hello.js'), 'the command needs approval'); await shot('06-approve-command'); await btn('Allow').click();
+  // Wait for the command's dialog itself: the file-change dialog may still be closing.
+  await page.getByRole('dialog').filter({ hasText: 'node hello.js' }).waitFor({ timeout: 15000 }); expect(true, 'the command needs approval'); await shot('06-approve-command'); await btn('Allow').click();
   await page.getByText('ran with exit code 0').waitFor({ timeout: 20000 }); await page.waitForTimeout(500); await shot('07-workspace-done');
   expect(fs.readFileSync(path.join(D, 'proj/hello.js'), 'utf8') === 'console.log("Hello from COLOSSEUM")\n', 'the agent wrote hello.js');
   expect(log.length === 3 && log.every((l) => l.auth === 'Bearer sk-or-good' && l.model === 'nvidia/nemotron-nano-9b-v2:free'), 'every request used the saved key and the chosen free model');

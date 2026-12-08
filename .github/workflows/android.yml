@@ -21,6 +21,8 @@ jobs:
       - run: npm ci
       - run: npm test -w @colosseum/core -w @colosseum/mobile
       - run: npm run sync -w @colosseum/mobile
+      - name: End-to-end test (web build on an emulated Pixel 7, fake OpenRouter and GitHub)
+        run: npm run e2e -w @colosseum/mobile
       - name: Build debug APK
         working-directory: apps/mobile/android
         run: ./gradlew assembleDebug --no-daemon

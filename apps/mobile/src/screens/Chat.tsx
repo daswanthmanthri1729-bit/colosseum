@@ -1,23 +1,71 @@
-import { Check, FilePen, FilePlus, FileText, List, Loader2, Plus, Send, Square, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Check, FilePen, FilePlus, FileText, History, List, Loader2, Plus, Send, Square, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { chatStore, newChatId, titleFor, type ChatSummary } from '../lib/chats';
 import { runAgent, SYSTEM_PROMPT, type Change } from '../lib/agent';
-import { chat, diffLines, type Message, type ToolCall } from '@colosseum/core';
+import { chat, diffLines, dropUnansweredToolCalls, type Message, type ToolCall } from '@colosseum/core';
 import { deviceWorkspace } from '../lib/workspace';
 import { Button } from '../ui';
 
 interface Props {
+  account: string;
   apiKey: string;
   model: string;
   openSettings: () => void;
 }
 
-export default function Chat({ apiKey, model, openSettings }: Props) {
+export default function Chat({ account, apiKey, model, openSettings }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ change: Change; resolve: (ok: boolean) => void }>();
   const stopped = useRef(false);
+  const store = useMemo(() => chatStore(account), [account]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [history, setHistory] = useState<ChatSummary[] | null>(null);
+  const changed = useRef(false); // true when messages changed by this session, not by opening a saved chat
+
+  // Save after every new message, so a chat survives closing the app mid-task.
+  useEffect(() => {
+    if (!changed.current || !chatId || !messages.some((m) => m.role === 'user')) return;
+    changed.current = false;
+    store.save({ id: chatId, title: titleFor(messages), updatedAt: Date.now(), messages }).catch((e) => setError(`Could not save this chat: ${(e as Error).message}`));
+  }, [messages, chatId, store]);
+
+  async function openHistory() {
+    setHistory([]);
+    try {
+      setHistory(await store.list());
+    } catch (e) {
+      setHistory(null);
+      setError((e as Error).message);
+    }
+  }
+
+  async function openChat(id: string) {
+    try {
+      const saved = await store.load(id);
+      setMessages(dropUnansweredToolCalls(saved.messages));
+      setChatId(id);
+      setError('');
+      setHistory(null);
+    } catch (e) {
+      setError(`Could not open the chat: ${(e as Error).message}`);
+    }
+  }
+
+  async function deleteChat(c: ChatSummary) {
+    if (!confirm(`Delete “${c.title}”? Files it changed stay in the workspace.`)) return;
+    await store.remove(c.id);
+    if (c.id === chatId) newChat();
+    setHistory(await store.list());
+  }
+
+  function newChat() {
+    setMessages([]);
+    setChatId(null);
+    setError('');
+  }
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -30,6 +78,8 @@ export default function Chat({ apiKey, model, openSettings }: Props) {
     const text = input.trim();
     if (!text || busy || !ready) return;
     const history: Message[] = [...(messages.length ? messages : [{ role: 'system' as const, content: SYSTEM_PROMPT }]), { role: 'user', content: text }];
+    changed.current = true;
+    if (!chatId) setChatId(newChatId());
     setMessages(history);
     setInput('');
     setError('');
@@ -43,7 +93,7 @@ export default function Chat({ apiKey, model, openSettings }: Props) {
           return chat({ apiKey, model, messages: msgs, tools });
         },
         approve: (change) => (stopped.current ? Promise.resolve(false) : new Promise((resolve) => setPending({ change, resolve }))),
-        onMessage: (m) => setMessages((prev) => [...prev, m]),
+        onMessage: (m) => ((changed.current = true), setMessages((prev) => [...prev, m])),
       });
     } catch (e) {
       setError((e as Error).message);
@@ -107,8 +157,11 @@ export default function Chat({ apiKey, model, openSettings }: Props) {
         className="flex shrink-0 items-end gap-2 border-t border-line bg-surface p-3"
         onSubmit={(e) => (e.preventDefault(), send())}
       >
-        <Button type="button" variant="ghost" aria-label="New chat" disabled={busy} onClick={() => (setMessages([]), setError(''))}>
+        <Button type="button" variant="ghost" aria-label="New chat" disabled={busy} onClick={newChat}>
           <Plus size={18} />
+        </Button>
+        <Button type="button" variant="ghost" aria-label="Saved chats" disabled={busy} onClick={openHistory}>
+          <History size={18} />
         </Button>
         <textarea
           value={input}
@@ -131,6 +184,32 @@ export default function Chat({ apiKey, model, openSettings }: Props) {
       </form>
 
       {pending && <ApprovalSheet change={pending.change} onDecide={decide} />}
+      {history && (
+        <div className="fixed inset-0 z-20 flex flex-col justify-end bg-black/50" role="dialog" aria-modal="true" aria-label="Saved chats">
+          <div className="max-h-[80%] overflow-y-auto rounded-t-xl border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+            <div className="flex items-center px-4 pt-3">
+              <h2 className="flex-1 text-base font-semibold">Saved chats</h2>
+              <Button variant="ghost" aria-label="Close" onClick={() => setHistory(null)}>
+                <X size={18} />
+              </Button>
+            </div>
+            {history.length === 0 && <p className="px-4 pb-6 text-sm text-muted">No saved chats yet. Chats are saved on this phone as you work.</p>}
+            <ul>
+              {history.map((c) => (
+                <li key={c.id} className="flex items-center border-t border-line">
+                  <button onClick={() => openChat(c.id)} className={`flex min-h-14 min-w-0 flex-1 flex-col justify-center px-4 text-left ${c.id === chatId ? 'text-accent' : ''}`}>
+                    <span className="truncate text-sm">{c.title}</span>
+                    <span className="text-xs text-muted">{new Date(c.updatedAt).toLocaleString()}</span>
+                  </button>
+                  <Button variant="ghost" aria-label={`Delete ${c.title}`} className="mr-2" onClick={() => deleteChat(c)}>
+                    <Trash2 size={16} />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

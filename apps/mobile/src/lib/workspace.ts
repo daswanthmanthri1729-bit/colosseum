@@ -5,6 +5,7 @@ export interface Workspace {
   read(path: string): Promise<string>;
   write(path: string, content: string): Promise<void>;
   exists(path: string): Promise<boolean>;
+  remove(path: string): Promise<void>;
 }
 
 /** Validates a path from the model or the user. Only plain relative paths inside the workspace pass. */
@@ -45,6 +46,7 @@ export const deviceWorkspace: Workspace = {
   async write(p, content) {
     await Filesystem.writeFile({ ...at(p), data: content, encoding: Encoding.UTF8, recursive: true });
   },
+  remove: (p) => Filesystem.deleteFile(at(p)),
   async exists(p) {
     try {
       await Filesystem.stat(at(p));

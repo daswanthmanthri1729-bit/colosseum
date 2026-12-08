@@ -23,6 +23,7 @@ function memoryWorkspace(files: Record<string, string> = {}): Workspace & { file
     },
     write: async (p, c) => void (files[p] = c),
     exists: async (p) => p in files,
+    remove: async (p) => void delete files[safePath(p)],
   };
 }
 

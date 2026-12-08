@@ -41,7 +41,7 @@ async function listFiles(dir: string, prefix = ''): Promise<string[]> {
     if (e.isDirectory()) out.push(...(await listFiles(path.join(dir, e.name), rel)));
     else out.push(rel);
   }
-  return out;
+  return out.sort(); // readdir order differs between Windows, macOS and Linux
 }
 
 /** Finds skills in each base folder: <base>/<skill>/SKILL.md. */
