@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { folderChats, logIn, currentUser, logOut, requestPasswordReset, resetPassword, signUp, syncedChats, titleFor, type AuthClient, type ChatStore, type Files, type SavedChat } from './cloud';
+import { folderChats, logIn, currentUser, logOut, requestPasswordReset, resetPassword, signUp, syncedChats, titleFor, withSystem, type AuthClient, type ChatStore, type Files, type SavedChat } from './cloud';
 
 // Fake of the four Supabase auth calls the app uses. `confirm` mimics a project with "Confirm email" turned on.
 function fakeAuth(confirm = false) {
@@ -113,6 +113,11 @@ describe('saved chats', () => {
     await store.remove('a1');
     expect((await store.list()).map((c) => c.id)).toEqual(['a2']);
     await expect(store.load('../b1')).rejects.toThrow('Invalid chat id');
+  });
+
+  it('continues a chat from another app with this app\'s own system prompt', () => {
+    const mine = { role: 'system' as const, content: 'phone prompt' };
+    expect(withSystem(mine, [{ role: 'system', content: 'desktop prompt' }, { role: 'user', content: 'hi' }])).toEqual([mine, { role: 'user', content: 'hi' }]);
   });
 
   it('titles a chat by its first request', () => {

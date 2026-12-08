@@ -107,3 +107,88 @@ describe('colosseum -p', () => {
     expect(requests).toHaveLength(0);
   });
 });
+
+describe('accounts and saved chats', () => {
+  // Runs an interactive session and answers each prompt ("> ", "Email: ", …) with the next line of `inputs`.
+  async function session(home: string, project: string, inputs: string[], api: string, supabase: string) {
+    const child = spawn(process.execPath, [CLI, '--model', MODEL], {
+      cwd: project,
+      env: { ...process.env, COLOSSEUM_BASE_URL: api, OPENROUTER_API_KEY: 'sk-test', COLOSSEUM_HOME: home, COLOSSEUM_SUPABASE_URL: supabase, NO_COLOR: '1' },
+    });
+    let stdout = '';
+    child.stdout.on('data', (d) => {
+      stdout += d;
+      if (/(> |: )$/.test(stdout)) inputs.length ? child.stdin.write(`${inputs.shift()}\n`) : child.stdin.end();
+    });
+    child.stderr.on('data', (d) => (stdout += d));
+    await new Promise((r) => child.on('close', r));
+    return stdout;
+  }
+
+  it('signs up on one computer, then finds and continues the chat on another', async () => {
+    const { startFakeSupabase } = await import('../../../packages/core/testing/fake-supabase.mjs');
+    const cloud = await startFakeSupabase();
+    const api = fakeApi([{ content: 'Hi Ada.' }, { content: 'Hello again.' }]);
+    server = api.server;
+    await new Promise<void>((r) => api.server.listen(0, '127.0.0.1', r));
+    const apiUrl = `http://127.0.0.1:${(api.server.address() as AddressInfo).port}`;
+    const project = await mkdtemp(path.join(os.tmpdir(), 'colosseum-acct-'));
+    try {
+      const first = await session(path.join(project, 'home-a'), project, ['/account signup', 'Ada', 'ada@example.com', 'correct horse', 'Say hi', '/exit'], apiUrl, cloud.url);
+      expect(first).toContain('Account created. Logged in as ada@example.com.');
+      expect(first).toContain('Hi Ada.');
+      const rows = [...cloud.chats.values()];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ owner: 'ada@example.com', title: 'Say hi' });
+      expect(rows[0].messages.some((m: { role: string }) => m.role === 'system')).toBe(false); // each app adds its own
+
+      const second = await session(path.join(project, 'home-b'), project, ['/account login', 'ada@example.com', 'correct horse', '/chats', '/resume 1', 'And again', '/exit'], apiUrl, cloud.url);
+      expect(second).toContain('Synced with your account.');
+      expect(second).toMatch(/1\. Say hi/);
+      expect(second).toContain('Continuing “Say hi”');
+      expect(second).toContain('Hello again.');
+      const sent = api.requests[1].body.messages.map((m) => `${m.role}:${m.content}`);
+      expect(sent[0]).toMatch(/^system:/);
+      expect(sent.slice(1)).toEqual(['user:Say hi', 'assistant:Hi Ada.', 'user:And again']);
+      expect([...cloud.chats.values()][0].messages).toHaveLength(4);
+    } finally {
+      cloud.close();
+    }
+  }, 60_000);
+
+  it('refuses a wrong password and keeps chats on the computer when logged out', async () => {
+    const { startFakeSupabase } = await import('../../../packages/core/testing/fake-supabase.mjs');
+    const cloud = await startFakeSupabase();
+    const project = await mkdtemp(path.join(os.tmpdir(), 'colosseum-acct-'));
+    try {
+      const out = await session(path.join(project, 'home'), project, ['/account login', 'nobody@example.com', 'wrong', '/account', '/chats', '/exit'], 'http://127.0.0.1:9', cloud.url);
+      expect(out).toContain('Email or password is incorrect.');
+      expect(out).toContain('Not logged in. Chats stay on this computer.');
+      expect(out).toContain('No saved chats yet.');
+      expect(cloud.chats.size).toBe(0);
+    } finally {
+      cloud.close();
+    }
+  }, 60_000);
+});
+
+describe('password entry', () => {
+  it('never shows the password on a real terminal', async () => {
+    const pty = await import('@lydell/node-pty');
+    const { startFakeSupabase } = await import('../../../packages/core/testing/fake-supabase.mjs');
+    const cloud = await startFakeSupabase();
+    cloud.users.set('ada@example.com', { password: 'SECRETPASS123', name: 'Ada' });
+    const home = await mkdtemp(path.join(os.tmpdir(), 'colosseum-pty-'));
+    const p = pty.spawn(process.execPath, [CLI, '--model', MODEL], { cwd: home, env: { ...process.env, OPENROUTER_API_KEY: 'sk', COLOSSEUM_HOME: home, COLOSSEUM_SUPABASE_URL: cloud.url, NO_COLOR: '1' } });
+    let out = '';
+    const inputs = ['/account login', 'ada@example.com', 'SECRETPASS123', '/exit'];
+    p.onData((d) => {
+      out += d;
+      if (/(> |: )$/.test(out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')) && inputs.length) setTimeout(() => p.write(`${inputs.shift()}\r`), 50);
+    });
+    await new Promise((r) => p.onExit(r));
+    cloud.close();
+    expect(out).toContain('Logged in as ada@example.com');
+    expect(out).not.toContain('SECRETPASS123');
+  }, 60_000);
+});

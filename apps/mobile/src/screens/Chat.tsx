@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { chatStore, newChatId, supabaseChats, syncedChats, titleFor, type ChatSummary } from '../lib/chats';
 import { supabase } from '../lib/auth';
 import { runAgent, SYSTEM_PROMPT, type Change } from '../lib/agent';
-import { chat, diffLines, dropUnansweredToolCalls, type Message, type ToolCall } from '@colosseum/core';
+import { chat, diffLines, dropUnansweredToolCalls, withSystem, type Message, type ToolCall } from '@colosseum/core';
 import { workspaceFor } from '../lib/workspace';
 import { Button } from '../ui';
 
@@ -57,7 +57,7 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
   async function openChat(id: string) {
     try {
       const saved = await store.load(id);
-      setMessages(dropUnansweredToolCalls(saved.messages));
+      setMessages(withSystem({ role: 'system', content: SYSTEM_PROMPT }, dropUnansweredToolCalls(saved.messages)));
       setChatId(id);
       setError('');
       setHistory(null);

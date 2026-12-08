@@ -102,6 +102,9 @@ export interface ChatStore {
 export const validChatId = (id: string) => /^[a-z0-9-]{1,64}$/.test(id);
 export const newChatId = () => `${Date.now().toString(36)}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
 
+/** A saved chat as this app should continue it: its own system prompt first, whatever app the chat came from. */
+export const withSystem = (system: Message, messages: Message[]): Message[] => [system, ...messages.filter((m) => m.role !== 'system')];
+
 export const titleFor = (messages: Message[]) => {
   const first = messages.find((m) => m.role === 'user')?.content ?? '';
   const line = String(first).trim().split('\n')[0];
@@ -159,7 +162,8 @@ export function supabaseChats(db: Pick<SupabaseClient, 'from'>): ChatStore {
       const r = check(await t().select('id, title, updated_at, messages').eq('id', id).single());
       return { id: r.id, title: r.title, updatedAt: Number(r.updated_at), messages: r.messages as Message[] };
     },
-    save: async (c) => void check(await t().upsert({ id: c.id, title: c.title, updated_at: c.updatedAt, messages: c.messages })),
+    // Each app has its own system prompt, so the account copy keeps only the conversation.
+    save: async (c) => void check(await t().upsert({ id: c.id, title: c.title, updated_at: c.updatedAt, messages: c.messages.filter((m) => m.role !== 'system') })),
     remove: async (id) => void check(await t().delete().eq('id', id)),
   };
 }

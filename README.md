@@ -49,10 +49,12 @@ For each approval you can choose **Yes**, **Yes for the rest of this session** (
 - `/model` lists free models and switches, `/clear` starts over, `/login` saves a key, `/exit` quits. Ctrl+C stops a running task.
 - Project instructions: `COLOSSEUM.md`, `CLAUDE.md` or `AGENTS.md` in the project folder are given to the model. They cannot override the approval rules.
 - Settings live in `~/.colosseum/config.json`, which is readable only by you on macOS and Linux.
+- **Saved chats:** every chat is saved after each answer. `/chats` lists them and `/resume <n>` continues one.
+- **COLOSSEUM account:** `/account signup`, `/account login`, `/account logout`, `/account reset` (forgot password, with a code from the email). When logged in, chats sync with the Android and desktop apps on the same account (after the one-time `supabase/chats.sql` setup). Chats made while logged out stay on this computer. The login session is kept in `~/.colosseum/session.json`, readable only by you; the password is never shown while you type it, and your OpenRouter key never goes to the account.
 
 **Free models only.** Only models OpenRouter currently prices at zero, with tool support, are offered. The price is checked again before every request. If your model stops being free, COLOSSEUM stops and asks you to pick another; it never switches to a paid one.
 
-**Not built yet:** saving and resuming sessions, compacting long conversations, web fetch and search, sub-agents, MCP servers, `.gitignore`-aware search, and Markdown rendering. Free models are also much weaker than frontier models at long multi-step tasks.
+**Not built yet:** compacting long conversations, web fetch and search, sub-agents, MCP servers, `.gitignore`-aware search, and Markdown rendering. Free models are also much weaker than frontier models at long multi-step tasks.
 
 ## Desktop app
 
