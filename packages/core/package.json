@@ -10,5 +10,8 @@
   "devDependencies": {
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0"
   }
 }

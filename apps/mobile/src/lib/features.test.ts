@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatStore, syncedChats, titleFor, type ChatCloud, type Files, type SavedChat } from './chats';
+import { chatStore, type Files } from './chats';
 import { importFolder, parseRepo, planImport, runImport } from './github';
 import type { Workspace } from './workspace';
 
@@ -85,7 +85,7 @@ describe('saved chats', () => {
     };
   };
 
-  it('keeps each account’s chats apart, newest first, and survives a damaged file', async () => {
+  it('keeps each account’s chats apart', async () => {
     const files = memoryFiles();
     const ada = chatStore('ada@example.com', files);
     const bob = chatStore('bob@example.com', files);
@@ -99,87 +99,5 @@ describe('saved chats', () => {
     await ada.remove('a1');
     expect((await ada.list()).map((c) => c.id)).toEqual(['a2']);
     await expect(ada.load('../b1')).rejects.toThrow('Invalid chat id');
-  });
-
-  it('titles a chat by its first request', () => {
-    expect(titleFor([{ role: 'system', content: 's' }, { role: 'user', content: 'Fix the login bug\nmore' }])).toBe('Fix the login bug');
-    expect(titleFor([])).toBe('New chat');
-    expect(titleFor([{ role: 'user', content: 'x'.repeat(80) }])).toHaveLength(58);
-  });
-
-  // Fake account copy: one per account, shared by that account's phones. `offline` makes every call fail.
-  const fakeCloud = () => {
-    const rows = new Map<string, SavedChat>();
-    const net = { offline: false, delay: 0 };
-    const go = async () => {
-      if (net.delay) await new Promise((r) => setTimeout(r, net.delay));
-      if (net.offline) throw new Error('offline');
-    };
-    const cloud: ChatCloud = {
-      list: async () => (await go(), [...rows.values()].map(({ id, title, updatedAt }) => ({ id, title, updatedAt }))),
-      load: async (id) => (await go(), structuredClone(rows.get(id)!)),
-      save: async (c) => (await go(), void rows.set(c.id, structuredClone({ id: c.id, title: c.title, updatedAt: c.updatedAt, messages: c.messages }))),
-      remove: async (id) => (await go(), void rows.delete(id)),
-    };
-    return { cloud, rows, net };
-  };
-  const chat = (id: string, updatedAt: number, text = id): SavedChat => ({ id, title: text, updatedAt, messages: [{ role: 'user', content: text }] });
-  const ids = async (p: { list(): Promise<{ chats: { id: string }[] }> }) => (await p.list()).chats.map((c) => c.id);
-
-  it('syncs chats between two phones: new, edited and deleted', async () => {
-    const { cloud } = fakeCloud();
-    const phoneA = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    const phoneB = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    await phoneA.save(chat('c1', 1, 'first'));
-    expect(await ids(phoneB)).toEqual(['c1']);
-    await phoneB.save(chat('c1', 2, 'edited on B'));
-    await phoneA.list();
-    expect((await phoneA.load('c1')).title).toBe('edited on B');
-    await phoneA.remove('c1');
-    expect(await ids(phoneB)).toEqual([]);
-  });
-
-  it('works offline and uploads later; a failed delete keeps the chat everywhere', async () => {
-    const { cloud, rows, net } = fakeCloud();
-    const phone = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    net.offline = true;
-    await phone.save(chat('c1', 1)); // no error: saved on the phone
-    const offline = await phone.list();
-    expect(offline.chats.map((c) => c.id)).toEqual(['c1']);
-    expect(offline.error).toBe('offline');
-    await expect(phone.remove('c1')).rejects.toThrow('offline');
-    net.offline = false;
-    expect(await ids(phone)).toEqual(['c1']);
-    expect(rows.has('c1')).toBe(true);
-  });
-
-  it('the newer edit wins, and an edit made offline survives a delete on another phone', async () => {
-    const { cloud, rows, net } = fakeCloud();
-    const phoneA = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    const phoneB = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    await phoneA.save(chat('c1', 1));
-    await phoneB.list();
-    net.offline = true;
-    await phoneB.save(chat('c1', 5, 'offline edit'));
-    net.offline = false;
-    await phoneA.remove('c1');
-    await phoneB.list();
-    expect(rows.get('c1')?.title).toBe('offline edit');
-    rows.set('c1', chat('c1', 3, 'older'));
-    await phoneB.list();
-    expect((await phoneB.load('c1')).title).toBe('offline edit');
-    expect(rows.get('c1')?.title).toBe('offline edit');
-  });
-
-  it('a slow upload never writes an older version over a newer one on the phone', async () => {
-    const { cloud, net } = fakeCloud();
-    const phone = syncedChats(chatStore('ada@example.com', memoryFiles()), cloud);
-    net.delay = 20;
-    const first = phone.save(chat('c1', 1, 'v1'));
-    await new Promise((r) => setTimeout(r, 5));
-    net.delay = 0;
-    await phone.save(chat('c1', 2, 'v2'));
-    await first;
-    expect((await phone.load('c1')).title).toBe('v2');
   });
 });

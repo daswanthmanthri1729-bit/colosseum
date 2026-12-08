@@ -5,7 +5,7 @@ const { chromium, devices } = require('playwright-core');
 const http = require('http'); const fs = require('fs'); const path = require('path');
 const DIST = path.join(__dirname, '..', 'dist');
 const SHOTS = process.env.SHOTS;
-const SUPABASE = fs.readFileSync(path.join(__dirname, '..', 'src', 'config.ts'), 'utf8').match(/SUPABASE_URL = '([^']+)'/)[1];
+const SUPABASE = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'packages', 'core', 'src', 'cloud.ts'), 'utf8').match(/SUPABASE_URL = '([^']+)'/)[1];
 const expect = (ok, what) => { if (!ok) throw new Error(`Expected ${what}`); console.log(`ok - ${what}`); };
 
 // Static server for dist/, so the app runs from a real origin like it does in the Android WebView.
