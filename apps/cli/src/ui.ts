@@ -1,7 +1,7 @@
 import type { Interface } from 'node:readline/promises';
 import { styleText } from 'node:util';
 import { diffLines, parseArgs, type ToolCall } from '@colosseum/core';
-import type { Decision, PermissionRequest } from './tools';
+import { autoDecision, type Decision, type PermissionRequest, type SessionPermissions } from '@colosseum/tools';
 
 type Style = Parameters<typeof styleText>[0];
 // styleText drops colors when stdout is not a terminal or NO_COLOR is set.
@@ -54,18 +54,6 @@ export function printDiff(before: string | null, after: string, maxLines = 60) {
     const { kind, text } = lines[i];
     out(kind === '+' ? paint('green', `  + ${text}`) : kind === '-' ? paint('red', `  - ${text}`) : paint('dim', `    ${text}`));
   }
-}
-
-export interface SessionPermissions {
-  acceptEdits: boolean;
-  allowedCommands: Set<string>;
-}
-
-/** Returns a decision without asking when the session already allows it, otherwise undefined. */
-export function autoDecision(req: PermissionRequest, s: SessionPermissions): Decision | undefined {
-  if (req.kind === 'edit' && s.acceptEdits) return { allow: true };
-  if (req.kind === 'command' && s.allowedCommands.has(req.command)) return { allow: true };
-  return undefined;
 }
 
 export function makeAsker(rl: Interface, s: SessionPermissions) {

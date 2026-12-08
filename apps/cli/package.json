@@ -15,6 +15,7 @@
   },
   "devDependencies": {
     "@colosseum/core": "0.1.0",
+    "@colosseum/tools": "0.1.0",
     "@types/node": "^22.20.7",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",

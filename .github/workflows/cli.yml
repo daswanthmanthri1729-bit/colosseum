@@ -2,7 +2,7 @@ name: CLI
 
 on:
   push:
-    paths: ['apps/cli/**', 'packages/core/**', 'package-lock.json', '.github/workflows/cli.yml']
+    paths: ['apps/cli/**', 'packages/core/**', 'packages/tools/**', 'package-lock.json', '.github/workflows/cli.yml']
   workflow_dispatch:
 
 jobs:
@@ -20,4 +20,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test -w @colosseum/core
+      - run: npm test -w @colosseum/tools
       - run: npm test -w @colosseum/cli

@@ -2,9 +2,8 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { chat, dropUnansweredToolCalls, freeToolModels, OPENROUTER_URL, runAgent, type Message } from '@colosseum/core';
 import { configPath, loadConfig, saveConfig } from './config';
-import { buildSystemPrompt } from './prompt';
-import { runTool, shellFor, TOOLS } from './tools';
-import { makeAsker, out, paint, printToolCall, printToolResult, type SessionPermissions } from './ui';
+import { buildSystemPrompt, runTool, shellFor, TOOLS, type SessionPermissions } from '@colosseum/tools';
+import { makeAsker, out, paint, printToolCall, printToolResult } from './ui';
 
 const VERSION = '0.1.0';
 const HELP = `COLOSSEUM ${VERSION}: an AI software engineer in your terminal, using free OpenRouter models.

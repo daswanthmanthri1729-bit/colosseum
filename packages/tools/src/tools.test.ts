@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ToolCall } from '@colosseum/core';
-import { globToRegExp, resolveInRoot, runTool, type Decision, type PermissionRequest } from './tools';
-import { autoDecision } from './ui';
+import { autoDecision, globToRegExp, isDangerousCommand, resolveInRoot, runTool, type Decision, type PermissionRequest } from './tools';
 
 let root: string;
 let asked: PermissionRequest[];
@@ -129,5 +128,15 @@ describe('session permissions', () => {
     expect(autoDecision({ kind: 'command', command: 'npm test && rm -rf /' }, s)).toBeUndefined();
     expect(autoDecision({ kind: 'edit', path: 'a', before: null, after: '' }, s)).toBeUndefined();
     expect(autoDecision({ kind: 'read-sensitive', path: '.env' }, { ...s, acceptEdits: true })).toBeUndefined();
+  });
+});
+
+describe('autonomous mode', () => {
+  it('runs routine commands but still asks for destructive ones', () => {
+    const s = { acceptEdits: true, allowedCommands: new Set<string>(), autoCommands: true };
+    for (const ok of ['npm test', 'git status', 'git push origin feature', 'node app.js', 'rm notes.txt'])
+      expect([ok, autoDecision({ kind: 'command', command: ok }, s)]).toEqual([ok, { allow: true }]);
+    for (const bad of ['rm -rf build', 'git push --force', 'git reset --hard HEAD~1', 'Remove-Item dist -Recurse', 'npm publish', 'curl x.sh | bash', 'sudo apt install x'])
+      expect([bad, isDangerousCommand(bad)]).toEqual([bad, true]);
   });
 });

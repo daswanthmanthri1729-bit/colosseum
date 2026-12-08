@@ -281,3 +281,28 @@ async function grep(ctx: ToolContext, args: Record<string, unknown>): Promise<st
   }
   return out.length ? out.join('\n') : 'No matches.';
 }
+
+export interface SessionPermissions {
+  acceptEdits: boolean;
+  allowedCommands: Set<string>;
+  /** Autonomous mode: run commands without asking, except ones that look destructive or outward-facing. */
+  autoCommands?: boolean;
+}
+
+// shortcut: pattern list, not a parser; it catches common destructive forms. Extend it as new cases show up.
+const DANGEROUS = [
+  /\brm\s+(-\w*[rf]\w*\s+)+/i, /\bRemove-Item\b.*-(Recurse|Force)/i, /\b(rd|rmdir)\s+\/s/i, /\bdel\s+\/[sfq]/i,
+  /\bgit\s+push\b.*(--force|-f\b|--delete|--mirror)/i, /\bgit\s+(reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-D)/i,
+  /\b(npm|pnpm|yarn|cargo|twine|gh)\s+(publish|release)\b/i, /\b(shutdown|reboot|format|mkfs|diskpart)\b/i,
+  /\b(curl|wget|iwr|Invoke-WebRequest)\b.*\|\s*(sh|bash|iex|Invoke-Expression|pwsh|powershell)\b/i,
+  /\bsudo\b/, /\b(kubectl|terraform|vercel|netlify|firebase)\b.*\b(delete|destroy|deploy|apply)\b/i, /\bdrop\s+(table|database)\b/i,
+];
+export const isDangerousCommand = (cmd: string) => DANGEROUS.some((re) => re.test(cmd));
+
+/** Returns a decision without asking when the session already allows it, otherwise undefined. */
+export function autoDecision(req: PermissionRequest, s: SessionPermissions): Decision | undefined {
+  if (req.kind === 'edit' && s.acceptEdits) return { allow: true };
+  if (req.kind === 'command' && s.allowedCommands.has(req.command)) return { allow: true };
+  if (req.kind === 'command' && s.autoCommands && !isDangerousCommand(req.command)) return { allow: true };
+  return undefined;
+}
