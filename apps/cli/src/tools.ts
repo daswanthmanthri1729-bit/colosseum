@@ -201,7 +201,12 @@ function denied(d: { feedback?: string }, what: string) {
 
 export function shellFor(platform = process.platform): { file: string; args: (cmd: string) => string[]; name: string } {
   return platform === 'win32'
-    ? { file: 'powershell.exe', args: (c) => ['-NoProfile', '-NonInteractive', '-Command', c], name: 'PowerShell' }
+    ? {
+        file: 'powershell.exe',
+        // -Command turns every failure into exit code 1; re-raise the real code of a failed program.
+        args: (c) => ['-NoProfile', '-NonInteractive', '-Command', `${c}\n$__ok = $?; if (-not $__ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }`],
+        name: 'PowerShell',
+      }
     : { file: '/bin/bash', args: (c) => ['-c', c], name: 'bash' };
 }
 

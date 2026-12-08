@@ -76,6 +76,10 @@ describe('Bash', () => {
     expect(asked).toEqual([{ kind: 'command', command: "node -e 'console.log(process.cwd());process.exit(3)'" }]);
   });
 
+  it('reports the last command\'s result, like bash', async () => {
+    expect(await run('Bash', { command: "node -e 'process.exit(2)'; node -e 'console.log(1)'" })).toBe('Exit code: 0\n1');
+  });
+
   it('kills commands that run past the timeout', async () => {
     const started = Date.now();
     const r = await run('Bash', { command: "node -e 'setTimeout(()=>{},60000)'", timeout: 1000 });
