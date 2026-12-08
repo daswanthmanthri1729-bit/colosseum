@@ -20,11 +20,18 @@ const server = http.createServer((req, res) => {
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
-  const page = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !/status of 40[013]/.test(m.text()) && errors.push(m.text()));
-  page.on('dialog', (d) => d.accept()); // confirm() prompts
+  const routes = []; // every fake below, so a second phone can use the same fake servers
+  const phone = async () => {
+    const p = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    p.on('console', (m) => m.type() === 'error' && !/status of 40[013]/.test(m.text()) && errors.push(m.text()));
+    p.on('dialog', (d) => d.accept()); // confirm() prompts
+    for (const [pattern, handler] of routes) await p.route(pattern, handler);
+    return p;
+  };
+  const page = await phone();
+  const on = (pattern, handler) => (routes.push([pattern, handler]), page.route(pattern, handler));
   const shot = (n) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${n}.png`) });
 
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -34,7 +41,7 @@ const server = http.createServer((req, res) => {
     { role: 'assistant', content: 'Creating it.', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'hello/main.py', content: 'print("hi")\n' }) } }] },
     { role: 'assistant', content: 'Created hello/main.py.' },
   ];
-  await page.route('https://openrouter.ai/api/v1/**', async (r) => {
+  await on('https://openrouter.ai/api/v1/**', async (r) => {
     const req = r.request(); const url = req.url();
     if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
     if (url.endsWith('/models')) return r.fulfill({ headers: cors, json: { data: [
@@ -57,7 +64,7 @@ const server = http.createServer((req, res) => {
     const user = { id: `id-${email}`, aud: 'authenticated', role: 'authenticated', email, user_metadata: { name: users.get(email).name }, app_metadata: {}, created_at: new Date().toISOString() };
     return { access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: user.id, email, exp })}.sig`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user };
   };
-  await page.route(`${SUPABASE}/auth/v1/**`, async (r) => {
+  await on(`${SUPABASE}/auth/v1/**`, async (r) => {
     const req = r.request(); const url = new URL(req.url());
     if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
     const body = req.postDataJSON() ?? {};
@@ -92,7 +99,32 @@ const server = http.createServer((req, res) => {
     if (url.pathname.endsWith('/logout')) return r.fulfill({ status: 204, headers: cors });
     r.fulfill({ status: 404, headers: cors, json: {} });
   });
-  await page.route('https://api.github.com/**', (r) => {
+  // Fake Supabase table `chats`, with the same rule as the real one: each account only sees its own rows.
+  const cloud = new Map();
+  await on(`${SUPABASE}/rest/v1/chats**`, async (r) => {
+    const req = r.request(); const url = new URL(req.url());
+    if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-methods': '*' } });
+    let owner;
+    try { owner = JSON.parse(Buffer.from(req.headers().authorization.split('.')[1], 'base64url')).email; } catch {}
+    if (!owner) return r.fulfill({ status: 401, headers: cors, json: { message: 'not logged in' } });
+    const id = url.searchParams.get('id')?.replace(/^eq\./, '');
+    const key = (i) => `${owner}/${i}`;
+    if (req.method() === 'GET') {
+      const rows = [...cloud.values()].filter((x) => x.owner === owner).map(({ owner: _, ...row }) => row);
+      if (id) {
+        const row = rows.find((x) => x.id === id);
+        return row ? r.fulfill({ headers: cors, json: row }) : r.fulfill({ status: 406, headers: cors, json: { code: 'PGRST116', message: 'no rows' } });
+      }
+      return r.fulfill({ headers: cors, json: rows.map(({ id, title, updated_at }) => ({ id, title, updated_at })) });
+    }
+    if (req.method() === 'POST') {
+      for (const row of [].concat(req.postDataJSON())) cloud.set(key(row.id), { ...row, owner });
+      return r.fulfill({ status: 201, headers: cors, body: '' });
+    }
+    if (req.method() === 'DELETE') return cloud.delete(key(id)), r.fulfill({ status: 204, headers: cors });
+    r.fulfill({ status: 405, headers: cors });
+  });
+  await on('https://api.github.com/**', (r) => {
     const url = r.request().url();
     if (url.endsWith('/repos/acme/demo')) return r.fulfill({ headers: cors, json: { full_name: 'acme/demo', description: 'A demo app', default_branch: 'main', license: { spdx_id: 'MIT' }, stargazers_count: 42 } });
     if (url.includes('/repos/acme/demo/git/trees/main')) return r.fulfill({ headers: cors, json: { truncated: false, tree: [
@@ -100,7 +132,7 @@ const server = http.createServer((req, res) => {
     ] } });
     r.fulfill({ status: 404, headers: cors, json: {} });
   });
-  await page.route('https://raw.githubusercontent.com/**', (r) => {
+  await on('https://raw.githubusercontent.com/**', (r) => {
     const files = { 'README.md': '# Demo\n', 'src/app.js': 'console.log("demo");\n' };
     const p = r.request().url().split('/acme/demo/main/')[1];
     return files[p] ? r.fulfill({ headers: cors, body: files[p] }) : r.fulfill({ status: 404, headers: cors });
@@ -210,6 +242,20 @@ const server = http.createServer((req, res) => {
   await page.getByRole('button', { name: 'Files' }).click();
   await page.getByText('No files yet.').waitFor();
   expect(true, "another account on the phone cannot see the first account's files or chats");
+
+  // Ada logs in on a second phone: her saved chat is there; the OpenRouter key is not (it never leaves a phone).
+  const phone2 = await phone();
+  await phone2.goto(page.url());
+  await phone2.getByLabel('Email').fill('ada@example.com', { timeout: 20000 });
+  await phone2.getByLabel('Password').fill('a new password');
+  await phone2.getByRole('button', { name: 'Log in' }).click();
+  await phone2.getByLabel('OpenRouter API key').fill('sk-or-good', { timeout: 20000 });
+  await phone2.getByRole('button', { name: 'Continue' }).click();
+  await phone2.getByRole('button', { name: 'Saved chats' }).click();
+  await phone2.getByText('Synced with your account.').waitFor();
+  await phone2.getByRole('dialog', { name: 'Saved chats' }).getByText('Write a hello script').click();
+  await phone2.getByText('Created hello/main.py.').waitFor();
+  expect([...cloud.values()].every((c) => c.owner === 'ada@example.com'), 'a saved chat syncs to the same account on another phone, and only to that account');
 
   expect(errors.length === 0, `no errors in the app (${errors.join('; ')})`);
   await browser.close();

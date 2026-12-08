@@ -1,6 +1,7 @@
 import { Check, FilePen, FilePlus, FileText, History, List, Loader2, Plus, Send, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { chatStore, newChatId, titleFor, type ChatSummary } from '../lib/chats';
+import { chatStore, newChatId, supabaseChats, syncedChats, titleFor, type ChatSummary } from '../lib/chats';
+import { supabase } from '../lib/auth';
 import { runAgent, SYSTEM_PROMPT, type Change } from '../lib/agent';
 import { chat, diffLines, dropUnansweredToolCalls, type Message, type ToolCall } from '@colosseum/core';
 import { workspaceFor } from '../lib/workspace';
@@ -20,10 +21,12 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ change: Change; resolve: (ok: boolean) => void }>();
   const stopped = useRef(false);
-  const store = useMemo(() => chatStore(account), [account]);
+  const store = useMemo(() => syncedChats(chatStore(account), supabaseChats(supabase())), [account]);
   const ws = useMemo(() => workspaceFor(account), [account]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [history, setHistory] = useState<ChatSummary[] | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const changed = useRef(false); // true when messages changed by this session, not by opening a saved chat
 
   // Save after every new message, so a chat survives closing the app mid-task.
@@ -33,14 +36,22 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
     store.save({ id: chatId, title: titleFor(messages), updatedAt: Date.now(), messages }).catch((e) => setError(`Could not save this chat: ${(e as Error).message}`));
   }, [messages, chatId, store]);
 
-  async function openHistory() {
-    setHistory([]);
+  async function refreshHistory() {
+    setSyncing(true);
     try {
-      setHistory(await store.list());
+      const { chats, error } = await store.list();
+      setHistory(chats);
+      setSyncError(error ?? '');
     } catch (e) {
       setHistory(null);
       setError((e as Error).message);
+    } finally {
+      setSyncing(false);
     }
+  }
+  function openHistory() {
+    setHistory([]);
+    void refreshHistory();
   }
 
   async function openChat(id: string) {
@@ -56,10 +67,14 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
   }
 
   async function deleteChat(c: ChatSummary) {
-    if (!confirm(`Delete “${c.title}”? Files it changed stay in the workspace.`)) return;
-    await store.remove(c.id);
+    if (!confirm(`Delete “${c.title}” from all your devices? Files it changed stay in the workspace.`)) return;
+    try {
+      await store.remove(c.id);
+    } catch (e) {
+      return setSyncError(`Not deleted: ${(e as Error).message}. Try again when you are online.`);
+    }
     if (c.id === chatId) newChat();
-    setHistory(await store.list());
+    await refreshHistory();
   }
 
   function newChat() {
@@ -194,7 +209,10 @@ export default function Chat({ account, apiKey, model, openSettings }: Props) {
                 <X size={18} />
               </Button>
             </div>
-            {history.length === 0 && <p className="px-4 pb-6 text-sm text-muted">No saved chats yet. Chats are saved on this phone as you work.</p>}
+            <p className="px-4 pb-2 text-xs text-muted" role="status">
+              {syncing ? 'Syncing with your account…' : syncError ? `Not synced: ${syncError}` : 'Synced with your account.'}
+            </p>
+            {history.length === 0 && !syncing && <p className="px-4 pb-6 text-sm text-muted">No saved chats yet. Chats are saved as you work and synced to your account.</p>}
             <ul>
               {history.map((c) => (
                 <li key={c.id} className="flex items-center border-t border-line">

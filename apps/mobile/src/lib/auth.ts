@@ -17,8 +17,8 @@ export interface Store {
 }
 export type AuthClient = Pick<SupabaseClient['auth'], 'signUp' | 'signInWithPassword' | 'getSession' | 'signOut' | 'resetPasswordForEmail' | 'verifyOtp' | 'updateUser'>;
 
-let client: AuthClient | undefined;
-const defaultAuth = () =>
+let client: SupabaseClient | undefined;
+export const supabase = () =>
   (client ??= createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     auth: {
       storage: {
@@ -33,7 +33,8 @@ const defaultAuth = () =>
       autoRefreshToken: true,
       detectSessionInUrl: false,
     },
-  }).auth);
+  }));
+const defaultAuth = (): AuthClient => supabase().auth;
 
 const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const normEmail = (e: string) => e.trim().toLowerCase();
