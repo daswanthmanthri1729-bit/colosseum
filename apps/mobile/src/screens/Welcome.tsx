@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { checkKey } from '@colosseum/core';
-import { logIn, signUp, type User } from '../lib/auth';
+import { logIn, requestPasswordReset, resetPassword, signUp, type User } from '../lib/auth';
 import { Button, Field, Logo } from '../ui';
 
 export function Splash() {
@@ -56,8 +56,49 @@ const ErrorText = ({ text }: { text: string }) =>
     </p>
   ) : null;
 
+function ResetPassword({ email, setEmail, onUser, onBack }: { email: string; setEmail: (e: string) => void; onUser: (u: User) => void; onBack: () => void }) {
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const { busy, error, submit } = useSubmit(async () => {
+    if (!sent) return void (await requestPasswordReset(email), setSent(true));
+    onUser(await resetPassword(email, code, password));
+  });
+
+  return (
+    <Shell title="Reset your password" subtitle={sent ? `If ${email.trim()} has an account, we emailed it a code.` : 'We will email you a code to set a new password.'}>
+      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+        {!sent && <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" required />}
+        {sent && (
+          <>
+            <Field label="Code from the email" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" inputMode="numeric" required />
+            <Field label="New password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
+          </>
+        )}
+        <ErrorText text={error} />
+        <Button type="submit" variant="primary" className="min-h-11" disabled={busy}>
+          {busy ? (sent ? 'Saving…' : 'Sending…') : sent ? 'Set new password' : 'Send code'}
+        </Button>
+      </form>
+      <p className="text-center text-sm text-muted">
+        {sent && (
+          <>
+            <button className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => (setSent(false), setCode(''))}>
+              Send a new code
+            </button>
+            {' · '}
+          </>
+        )}
+        <button className="font-medium text-accent underline-offset-2 hover:underline" onClick={onBack}>
+          Back to log in
+        </button>
+      </p>
+    </Shell>
+  );
+}
+
 export function Auth({ onUser }: { onUser: (u: User) => void }) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -72,6 +113,7 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
     setMode('login');
   });
 
+  if (mode === 'reset') return <ResetPassword email={email} setEmail={setEmail} onUser={onUser} onBack={() => setMode('login')} />;
   return (
     <Shell title={signup ? 'Create your account' : 'Welcome back'} subtitle={signup ? 'One account for COLOSSEUM on all your devices.' : 'Log in to continue.'}>
       <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
@@ -86,6 +128,11 @@ export function Auth({ onUser }: { onUser: (u: User) => void }) {
           minLength={signup ? 8 : undefined}
           required
         />
+        {!signup && (
+          <button type="button" className="-mt-2 self-end text-sm text-accent underline-offset-2 hover:underline" onClick={() => (setMode('reset'), setNotice(''))}>
+            Forgot password?
+          </button>
+        )}
         {notice && (
           <p className="rounded-ui border border-accent px-3 py-2 text-sm" role="status">
             {notice}

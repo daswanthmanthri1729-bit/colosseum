@@ -72,6 +72,7 @@ Every push that touches the app runs the **Android APK** workflow; download `col
 First launch: a splash screen with the COLOSSEUM logo, then **Log in** or **Sign up**, then **Connect OpenRouter**. The key you paste is checked with OpenRouter before it is saved, and the app then picks the free model with tool support and the largest context (change it in Settings).
 
 - Accounts use **Supabase Auth**, so the same email and password work on any phone. If the Supabase project has *Confirm email* turned on, sign-up sends a link and you log in after opening it. The project URL and publishable key are in `apps/mobile/src/config.ts`; the publishable key is meant to ship in the app, and the secret (service_role) key must never go there. The login session is kept in Android Keystore-backed storage.
+- **Forgot password?** on the login screen emails a code; enter it with a new password to log back in. A code is used instead of a link because a link cannot open the app. One-time setup in Supabase: Authentication → Emails → *Reset Password*, add `{{ .Token }}` to the message so the email shows the code.
 - Your OpenRouter key is **never sent to Supabase**: it stays on the phone and is only sent to OpenRouter.
 - Each account has its own OpenRouter key (Android Keystore-backed storage), its own saved chats and its own workspace files. Settings shows the account, lets you change the key, and has **Log out**.
 - **Saved chats**: every chat is saved on the phone as you work; the clock button reopens or deletes them.

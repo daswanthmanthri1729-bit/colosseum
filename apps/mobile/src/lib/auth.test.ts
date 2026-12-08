@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentUser, loadApiKey, logIn, logOut, saveApiKey, signUp, type AuthClient, type Store } from './auth';
+import { currentUser, loadApiKey, logIn, logOut, requestPasswordReset, resetPassword, saveApiKey, signUp, type AuthClient, type Store } from './auth';
 
 const memory = (): Store => {
   const data = new Map<string, string>();
@@ -10,6 +10,7 @@ const memory = (): Store => {
 function fakeAuth(confirm = false) {
   const users = new Map<string, { password: string; name: string; confirmed: boolean }>();
   let session: { user: object } | null = null;
+  const codes = new Map<string, string>();
   const user = (email: string) => ({ email, user_metadata: { name: users.get(email)!.name } });
   const err = (code: string, message: string) => ({ data: { user: null, session: null }, error: { code, message } });
   const auth = {
@@ -28,6 +29,23 @@ function fakeAuth(confirm = false) {
     },
     getSession: async () => ({ data: { session }, error: null }),
     signOut: async () => ((session = null), { error: null }),
+    async resetPasswordForEmail(email: string) {
+      if (users.has(email)) codes.set(email, '123456');
+      return { data: {}, error: null }; // same answer for unknown emails
+    },
+    async verifyOtp({ email, token }: { email: string; token: string }) {
+      if (codes.get(email) !== token) return err('otp_expired', 'Token has expired or is invalid');
+      codes.delete(email);
+      session = { user: user(email) };
+      return { data: session, error: null };
+    },
+    async updateUser({ password }: { password: string }) {
+      const email = (session?.user as { email: string } | undefined)?.email;
+      if (!email) return err('session_missing', 'Auth session missing!');
+      if (users.get(email)!.password === password) return err('same_password', 'New password should be different from the old password.');
+      users.get(email)!.password = password;
+      return { data: { user: user(email) }, error: null };
+    },
   };
   return { auth: auth as unknown as AuthClient, users };
 }
@@ -61,6 +79,21 @@ describe('accounts', () => {
     expect(users.size).toBe(0);
     await signUp('A', 'a@b.co', 'password1', auth);
     await expect(signUp('B', 'A@B.co', 'password2', auth)).rejects.toThrow('already exists');
+  });
+
+  it('resets a forgotten password with the emailed code', async () => {
+    const { auth } = fakeAuth();
+    await signUp('Ada', 'ada@example.com', 'old password', auth);
+    await logOut(auth);
+    await requestPasswordReset('nobody@example.com', auth); // no error: does not reveal who has an account
+    await requestPasswordReset(' ADA@example.com', auth);
+    await expect(resetPassword('ada@example.com', 'abc', 'new password', auth)).rejects.toThrow('Enter the code');
+    await expect(resetPassword('ada@example.com', '123456', 'short', auth)).rejects.toThrow('at least 8');
+    await expect(resetPassword('ada@example.com', '999999', 'new password', auth)).rejects.toThrow('wrong or has expired');
+    expect(await resetPassword('ada@example.com', '123 456', 'new password', auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+    await logOut(auth);
+    await expect(logIn('ada@example.com', 'old password', auth)).rejects.toThrow('incorrect');
+    expect(await logIn('ada@example.com', 'new password', auth)).toEqual({ name: 'Ada', email: 'ada@example.com' });
   });
 
   it('keeps a separate OpenRouter key per account, on the phone only', async () => {

@@ -23,7 +23,7 @@ const server = http.createServer((req, res) => {
   const page = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !/status of 40[01]/.test(m.text()) && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/status of 40[013]/.test(m.text()) && errors.push(m.text()));
   page.on('dialog', (d) => d.accept()); // confirm() prompts
   const shot = (n) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${n}.png`) });
 
@@ -73,6 +73,21 @@ const server = http.createServer((req, res) => {
       if (!u || u.password !== body.password) return fail('invalid_credentials', 'Invalid login credentials');
       if (!u.confirmed) return fail('email_not_confirmed', 'Email not confirmed');
       return r.fulfill({ headers: cors, json: session(body.email) });
+    }
+    if (url.pathname.endsWith('/recover')) {
+      if (users.has(body.email)) users.get(body.email).code = '123456';
+      return r.fulfill({ headers: cors, json: {} });
+    }
+    if (url.pathname.endsWith('/verify')) {
+      const u = users.get(body.email);
+      if (!u || body.type !== 'recovery' || u.code !== body.token) return r.fulfill({ status: 403, headers: cors, json: { code: 403, error_code: 'otp_expired', msg: 'Token has expired or is invalid' } });
+      delete u.code;
+      return r.fulfill({ headers: cors, json: session(body.email) });
+    }
+    if (url.pathname.endsWith('/user') && req.method() === 'PUT') {
+      const email = JSON.parse(Buffer.from(req.headers().authorization.split('.')[1], 'base64url')).email;
+      users.get(email).password = body.password;
+      return r.fulfill({ headers: cors, json: session(email).user });
     }
     if (url.pathname.endsWith('/logout')) return r.fulfill({ status: 204, headers: cors });
     r.fulfill({ status: 404, headers: cors, json: {} });
@@ -160,10 +175,24 @@ const server = http.createServer((req, res) => {
   await page.getByLabel('Password').fill('wrong password');
   await page.getByRole('button', { name: 'Log in' }).click();
   expect((await page.getByRole('alert').innerText({ timeout: 20000 })).includes('incorrect'), 'a wrong password is refused');
-  await page.getByLabel('Password').fill('correct horse');
+  await page.getByRole('button', { name: 'Forgot password?' }).click();
+  await page.getByRole('button', { name: 'Send code' }).click(); // the email carries over from the login form
+  await page.getByLabel('Code from the email').fill('000000');
+  await page.getByLabel('New password').fill('a new password');
+  await page.getByRole('button', { name: 'Set new password' }).click();
+  expect((await page.getByRole('alert').innerText({ timeout: 20000 })).includes('wrong or has expired'), 'a wrong reset code is refused');
+  await page.getByLabel('Code from the email').fill('123456');
+  await page.getByRole('button', { name: 'Set new password' }).click();
+  await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 20000 });
+  expect(true, 'a password reset with the emailed code logs in, with the key remembered');
+
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await page.getByLabel('Email').fill('ada@example.com');
+  await page.getByLabel('Password').fill('a new password');
   await page.getByRole('button', { name: 'Log in' }).click();
   await page.getByRole('textbox', { name: 'Message' }).waitFor({ timeout: 20000 });
-  expect(true, 'logging back in goes straight to chat, with the key remembered');
+  expect(true, 'logging back in with the new password goes straight to chat');
 
   // A second account on the same phone starts with an empty workspace and no chats.
   await page.getByRole('button', { name: 'Settings' }).click();
