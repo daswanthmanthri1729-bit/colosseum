@@ -1,0 +1,76 @@
+{
+  "name": "@colosseum/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "COLOSSEUM desktop: an AI software engineering environment",
+  "main": "out/main/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "tsc --noEmit -p tsconfig.json && electron-vite build",
+    "test": "vitest run",
+    "start": "electron-vite preview",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "e2e": "node e2e/run.cjs",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "@colosseum/core": "^0.1.0",
+    "@colosseum/tools": "^0.1.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "45.6.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.89.0",
+    "monaco-editor": "^0.58.0",
+    "playwright-core": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.2.0-beta.18"
+  },
+  "build": {
+    "appId": "dev.colosseum.desktop",
+    "productName": "COLOSSEUM",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**"
+    ],
+    "asarUnpack": [
+      "**/node_modules/@lydell/**"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    },
+    "npmRebuild": false,
+    "executableName": "colosseum",
+    "publish": null
+  },
+  "author": "COLOSSEUM"
+}

@@ -1,0 +1,57 @@
+name: Desktop
+
+on:
+  push:
+    paths: ['apps/desktop/**', 'packages/**', 'package-lock.json', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            dist: dist:win
+            exe: release/win-unpacked/colosseum.exe
+            installer: release/*.exe
+          - os: macos-latest
+            dist: dist:mac
+            exe: release/mac-arm64/COLOSSEUM.app/Contents/MacOS/colosseum
+            installer: release/*.dmg
+          - os: ubuntu-latest
+            dist: dist:linux
+            exe: release/linux-unpacked/colosseum
+            installer: release/*.AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -w @colosseum/core -w @colosseum/tools -w @colosseum/desktop
+      - name: Build the installer (unsigned)
+        run: npm run ${{ matrix.dist }} -w @colosseum/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: End-to-end test of the packaged app
+        shell: bash
+        run: |
+          git config --global user.name "COLOSSEUM CI"
+          git config --global user.email "ci@example.invalid"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run e2e -w @colosseum/desktop; else npm run e2e -w @colosseum/desktop; fi
+        env:
+          COLOSSEUM_EXE: ${{ github.workspace }}/apps/desktop/${{ matrix.exe }}
+          SHOTS: ${{ github.workspace }}/e2e-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-${{ runner.os }}
+          path: e2e-shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colosseum-desktop-${{ runner.os }}
+          path: apps/desktop/${{ matrix.installer }}

@@ -5,8 +5,10 @@ An AI software engineer that works on your code, powered by **free models from [
 | App | Folder | What it is |
 |---|---|---|
 | **Terminal agent** | `apps/cli` | Works like Claude Code: run `colosseum` in a project and it explores, edits, runs commands and tests. Windows, macOS, Linux. |
+| **Desktop app** | `apps/desktop` | A full workspace for Windows, macOS and Linux: AI chat with agents, code editor, terminal, Git, skills, MCP servers, GitHub search and clone, history. |
 | **Android app** | `apps/mobile` | A chat agent that edits files in the app's own workspace. It cannot run code. |
-| Shared core | `packages/core` | OpenRouter client, the free-model check, the agent loop and the diff code, used by both apps. |
+| Shared core | `packages/core` | OpenRouter client, the free-model check, the agent loop and the diff code, used by every app. |
+| Shared tools | `packages/tools` | File, search and shell tools with the approval rules, used by the terminal and desktop apps. |
 
 ## Terminal agent
 
@@ -52,6 +54,17 @@ For each approval you can choose **Yes**, **Yes for the rest of this session** (
 
 **Not built yet:** saving and resuming sessions, compacting long conversations, web fetch and search, sub-agents, MCP servers, `.gitignore`-aware search, and Markdown rendering. Free models are also much weaker than frontier models at long multi-step tasks.
 
+## Desktop app
+
+Download the installer from the latest **Desktop** workflow run (artifacts `colosseum-desktop-Windows`, `-macOS`, `-Linux`). The builds are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper warn on first launch.
+
+- **First run** walks through your name, the tools found on the computer, your OpenRouter key (checked before it is saved), a free default model, how much agents may do without asking, and the theme.
+- **AI Workspace**: pick an agent (Developer, Tester, Debugger, Code Reviewer, Documentation, or your own) and describe the task. Every file change is shown as a diff and every command is shown before it runs, as your permission setting requires.
+- **Editor** (Monaco) with search across files, a **terminal** in the project folder (Ctrl+J), **Source Control** (diff, commit, branches, history), **Agents**, **Models**, **Skills** (`SKILL.md` folders), **MCP Servers**, **GitHub** (search, read the README, clone after a confirmation), **History**, **Settings**, and a command palette (Ctrl+K).
+- The OpenRouter key is encrypted with Windows DPAPI, the macOS Keychain, or the Linux keyring. On Linux without a keyring it is only obfuscated, and Settings says so.
+
+Every push runs the desktop end-to-end test on all three systems: the packaged app goes through setup, an agent task with approvals (against a local fake of OpenRouter), the editor, search, a Git commit, the other pages and the terminal.
+
 ## Android app
 
 Every push that touches the app runs the **Android APK** workflow; download `colosseum-debug-apk` from the run's artifacts and install it. It can read and edit files in its own workspace but cannot run commands, because Android does not give apps those tools.
@@ -66,6 +79,8 @@ First launch: a splash screen with the COLOSSEUM logo, then **Log in** or **Sign
 ```bash
 npm install
 npm test                      # all packages
+npm run dev -w @colosseum/desktop          # desktop app with hot reload
+xvfb-run -a npm run e2e -w @colosseum/desktop   # desktop end-to-end test (drop xvfb-run on Windows/macOS)
 npm run dev -w @colosseum/mobile
 npm run sync -w @colosseum/mobile   # then open apps/mobile/android in Android Studio
 ```
